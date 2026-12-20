@@ -9,7 +9,9 @@ Describe your goal in plain words. Moly’s **orchestrator** breaks it into task
 Once you approve it, coding agents work in parallel. They ask for your input only when the decision
 is yours.
 
-[**Build from source**](BUILDING.md) or send this to your coding agent:
+[**Build from source**](BUILDING.md) · [**Architecture overview (Ukrainian)**](ARCHITECTURE.md)
+
+Or send this to your coding agent:
 
 `Build and install Moly from https://github.com/molylab/molylab`
 
