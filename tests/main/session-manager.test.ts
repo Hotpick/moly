@@ -638,6 +638,31 @@ it('starts again only the sessions an outdated CLI stopped, each on its own', as
   expect(errors[other]).toBe('Not signed in')
 })
 
+it('drops the outdated CLI notice from the chat once the agent starts, and keeps other notices', async () => {
+  const initialize = vi.spyOn(ControlledAgent.prototype, 'initialize')
+  const tooOld = t('errors.cliTooOld', { bin: 'claude', minimum: '2.1.319' })
+  const manager = newManager()
+  const { task } = await manager.createTask({ projectId, title: 'Old', agent: 'claude' })
+  const failed = async (message: string): Promise<string> => {
+    initialize.mockRejectedValueOnce(new Error(message))
+    return (await manager.createSession(task.id, 'claude')).session.id
+  }
+  const notices = (sessionId: string): string[] =>
+    manager
+      .transcriptSnapshot(sessionId)
+      .flatMap((item) => (item.kind === 'notice' ? [item.text] : []))
+  const outdated = await failed(tooOld)
+  const other = await failed('Not signed in')
+  expect(notices(outdated)).toEqual([tooOld])
+  initialize.mockRejectedValueOnce(new Error('Broken'))
+  await expect(manager.restartSession(outdated)).rejects.toThrow('Broken')
+  expect(notices(outdated)).toEqual([tooOld])
+  await manager.restartSession(outdated)
+  await manager.restartSession(other)
+  expect(notices(outdated)).toEqual([])
+  expect(notices(other)).toEqual(['Not signed in'])
+})
+
 it('createSession whose agent fails to start resolves with the session and its error card', async () => {
   const manager = newManager()
   const { task } = await manager.createTask({ projectId, title: 'Second', agent: 'claude' })

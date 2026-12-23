@@ -4475,6 +4475,8 @@ export class SessionManager {
       runtime.acp = acp
       this.publishRunningPolicy(sessionId)
       this.clearStartNotice(sessionId)
+      // Matched by text: the chat is saved with the notice, which can come from an earlier run of Moly.
+      runtime.transcript.removeNotices(({ text }) => saysCliTooOld(session.agent, text))
       this.deps.emit({ type: 'session-capabilities', sessionId, steering: supportsSteering(acp) })
       this.showLaunch(sessionId, launched, launch.skippedMcp, historyNotice)
       if (!runtime.turn && !options.historyOnly) {
