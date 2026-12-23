@@ -444,6 +444,19 @@ it('session action errors survive automatic dispatch until a user turn or dismis
   expect(useMoly.getState().actionErrors.A).toBeUndefined()
 })
 
+it('clearing the error a session stopped with clears its action error only when it says the same', () => {
+  const outdated = t('errors.cliTooOld', { bin: 'codex', minimum: '0.165.0' })
+  for (const sessionId of ['A', 'B'])
+    apply({ type: 'session-status', sessionId, status: 'error', error: outdated })
+  useMoly.setState({ actionErrors: { A: outdated, B: 'Action failed' } })
+  apply({ type: 'session-status', sessionId: 'A', status: 'error', error: outdated })
+  expect(useMoly.getState().actionErrors.A).toBe(outdated)
+  for (const sessionId of ['A', 'B'])
+    apply({ type: 'session-status', sessionId, status: 'idle', error: null })
+  expect(useMoly.getState().errors).toEqual({})
+  expect(useMoly.getState().actionErrors).toEqual({ B: 'Action failed' })
+})
+
 it('account health is keyed by account id and the latest sign-in stays until dismissed', () => {
   const checkedAt = '2026-11-08T12:00:00.000Z'
   apply({

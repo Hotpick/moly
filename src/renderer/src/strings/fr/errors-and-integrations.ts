@@ -302,6 +302,7 @@ export const errorsAndIntegrations: Pick<Translation<'fr'>, KeysOf<'errors-and-i
     windowsOnly: 'Moly Lab installe les CLI des agents uniquement sous Windows',
     install: 'Installer',
     installing: 'Installation…',
+    checking: 'Vérification de la version installée de {agent}…',
     failed: 'Échec de l’installation : {reason}',
     retry: 'Réessayer',
     startAgain: 'Relancer',
@@ -310,6 +311,27 @@ export const errorsAndIntegrations: Pick<Translation<'fr'>, KeysOf<'errors-and-i
     output: 'Sortie de l’installateur',
     noOutput: 'L’installateur n’a rien affiché.',
     folders: 'Dossiers parcourus par Moly Lab'
+  },
+  cliUpdate: {
+    update: 'Mettre à jour',
+    manual: 'Mettre à jour manuellement',
+    updating: 'Mise à jour de {agent}…',
+    preparing: 'Lancement de la mise à jour…',
+    failed: 'Échec de la mise à jour : {reason}',
+    retry: 'Réessayer',
+    updated: '{agent} {version} est installé',
+    startAgain: 'Relancer',
+    exitCode: 'La mise à jour s’est arrêtée avec le code de sortie {code}',
+    notFoundAfter: 'La mise à jour est terminée, mais {agent} est introuvable',
+    stillOld:
+      'La mise à jour est terminée, mais {agent} est toujours en version {version} ; {minimum} ou plus récent est requis',
+    manualHelp:
+      'Dans un terminal, exécutez la commande correspondant à la façon dont {agent} a été installé. Relancez ensuite la session.',
+    installer: 'Installateur',
+    homebrew: 'Homebrew',
+    npm: 'npm',
+    winget: 'WinGet',
+    copyCommand: 'Copier la commande : {command}'
   },
   cliCheck: {
     grokUnchecked:

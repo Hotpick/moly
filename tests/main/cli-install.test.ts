@@ -54,11 +54,18 @@ function serviceFor(
   const deps: CliInstallServiceDeps = {
     platform: 'windows',
     installer: vi.fn(() => ({ command: process.execPath, args: [INSTALLER, ...args] })),
+    updater: vi.fn(async () => ({
+      command: process.execPath,
+      args: [INSTALLER, ...args],
+      env: process.env
+    })),
+    minimumVersion: () => '2.1.0',
     refresh: vi.fn(async (agent: AgentKind) => ({
       check: checkWith(agent, versionAfter),
       folders: FOLDERS
     })),
     emit: (event) => events.push(event),
+    onInstalled: vi.fn(),
     ...overrides
   }
   const service = new CliInstallService(deps)
@@ -95,6 +102,13 @@ it('reports Installing…, then the version read after the installer, its output
   expect(deps.refresh).toHaveBeenCalledWith('claude')
   expect(events).toEqual([
     { type: 'cli-install', agent: 'claude', state: 'installing' },
+    { type: 'cli-install', agent: 'claude', state: 'installing', step: 'Installed' },
+    {
+      type: 'cli-install',
+      agent: 'claude',
+      state: 'installing',
+      step: t('cliInstall.checking', { agent: 'Claude' })
+    },
     {
       type: 'cli-install',
       agent: 'claude',
@@ -264,4 +278,46 @@ it('refuses on macOS without starting anything', async () => {
   await expect(service.install('claude')).rejects.toThrow(t('cliInstall.windowsOnly'))
   expect(deps.installer).not.toHaveBeenCalled()
   expect(events).toEqual([])
+})
+
+it.each(['mac', 'windows'] as const)('updates an installed CLI on %s', async (platform) => {
+  const { service, deps, result } = serviceFor(['ok'], '2.1.0', { platform })
+  await service.update('claude')
+  expect(deps.updater).toHaveBeenCalledWith('claude')
+  expect(deps.installer).not.toHaveBeenCalled()
+  expect(result('claude')).toMatchObject({ state: 'installed', version: '2.1.0' })
+  expect(deps.onInstalled).toHaveBeenCalledExactlyOnceWith('claude')
+})
+
+it('fails an update that left the CLI older than the minimum, keeping its output', async () => {
+  const { service, deps, result } = serviceFor(['ok'], '2.0.9')
+  await service.update('claude')
+  expect(deps.onInstalled).not.toHaveBeenCalled()
+  expect(result('claude')).toMatchObject({
+    state: 'failed',
+    reason: t('cliUpdate.stillOld', { agent: 'Claude', version: '2.0.9', minimum: '2.1.0' }),
+    output: 'Downloading…\nInstalled\n'
+  })
+})
+
+it('reports an updater that could not be found', async () => {
+  const { service, result } = serviceFor(['ok'], '2.1.0', {
+    updater: async () => {
+      throw new Error('codex not found')
+    }
+  })
+  await service.update('codex')
+  expect(result('codex')).toMatchObject({ state: 'failed', reason: 'codex not found' })
+})
+
+it('starts no updater once Moly quits while its command is looked up', async () => {
+  const command = Promise.withResolvers<Awaited<ReturnType<CliInstallServiceDeps['updater']>>>()
+  const file = pidFile()
+  const { service, deps } = serviceFor([], null, { updater: () => command.promise })
+  const quit = expect(service.update('claude')).rejects.toThrow(t('errors.quitting'))
+  await service.dispose()
+  command.resolve({ command: process.execPath, args: [INSTALLER, 'hang', file], env: process.env })
+  await quit
+  expect(deps.refresh).not.toHaveBeenCalled()
+  expect(() => readFileSync(file)).toThrow()
 })

@@ -73,7 +73,9 @@ import { SkillRequests } from './SkillRequestCard'
 import { PermissionCard } from './PermissionCard'
 import { StatusGlyph } from './StatusGlyph'
 import { CliInstallThen } from './CliInstallControl'
+import { CliUpdateOffer } from './CliUpdateOffer'
 import { installFixesStart } from '../cli-install-view'
+import { saysCliTooOld } from '../../../shared/cli-versions'
 import { currentPlatform } from '../platform'
 import { HandoverCard } from './HandoverCard'
 import { QueueList } from './QueueList'
@@ -328,11 +330,9 @@ function Chat(props: ChatViewProps): React.JSX.Element | null {
                       : t('chat.errorTitle')
                   }
                   message={stopped}
-                  notStarted={
-                    session.acpSessionId === null
-                      ? { agent: session.agent, sessionId: session.id }
-                      : null
-                  }
+                  agent={session.agent}
+                  sessionId={session.id}
+                  started={session.acpSessionId !== null}
                 />
               )}
               <LiveActivity
@@ -480,11 +480,15 @@ function Chat(props: ChatViewProps): React.JSX.Element | null {
 function ErrorCard({
   title,
   message,
-  notStarted
+  agent,
+  sessionId,
+  started
 }: {
   title: string
   message: string
-  notStarted: { agent: AgentKind; sessionId: string } | null
+  agent: AgentKind
+  sessionId: string
+  started: boolean
 }): React.JSX.Element {
   const path = missingFolderIn(message)
   return (
@@ -513,7 +517,11 @@ function ErrorCard({
           {t('chat.copyPath')}
         </button>
       )}
-      {notStarted && <InstallToStart {...notStarted} error={message} />}
+      {saysCliTooOld(agent, message) ? (
+        <CliUpdateOffer agent={agent} sessionId={sessionId} />
+      ) : (
+        !started && <InstallToStart agent={agent} sessionId={sessionId} error={message} />
+      )}
     </div>
   )
 }

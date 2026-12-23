@@ -142,6 +142,7 @@ export const errorsAndIntegrations: Pick<Translation<'ru'>, KeysOf<'errors-and-i
     windowsOnly: 'Moly Lab устанавливает CLI агентов только в Windows',
     install: 'Установить',
     installing: 'Установка…',
+    checking: 'Проверка установленной версии {agent}…',
     failed: 'Не удалось установить: {reason}',
     retry: 'Повторить',
     startAgain: 'Запустить снова',
@@ -150,6 +151,27 @@ export const errorsAndIntegrations: Pick<Translation<'ru'>, KeysOf<'errors-and-i
     output: 'Вывод установщика',
     noOutput: 'Установщик ничего не вывел.',
     folders: 'Папки, где искала Moly Lab'
+  },
+  cliUpdate: {
+    update: 'Обновить сейчас',
+    manual: 'Как обновить вручную',
+    updating: 'Обновление {agent}…',
+    preparing: 'Запуск обновления…',
+    failed: 'Не удалось обновить: {reason}',
+    retry: 'Попробовать ещё раз',
+    updated: 'Установлен {agent} {version}',
+    startAgain: 'Запустить снова',
+    exitCode: 'Программа обновления остановилась с кодом выхода {code}',
+    notFoundAfter: 'Обновление завершилось, но {agent} не найден',
+    stillOld:
+      'Обновление завершилось, но у {agent} всё ещё версия {version}; нужна {minimum} или новее',
+    manualHelp:
+      'Выполните в терминале команду для того способа, которым установлен {agent}. Затем запустите сессию снова.',
+    installer: 'Установщик',
+    homebrew: 'Homebrew',
+    npm: 'npm',
+    winget: 'WinGet',
+    copyCommand: 'Копировать команду: {command}'
   },
   cliCheck: {
     grokUnchecked: 'Grok {version} ещё не проверен с Moly Lab (проверены: {checked}).'

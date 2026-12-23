@@ -895,6 +895,7 @@ function molyHandlers({
     getCliCheck: () => cliCheck.get(),
     runSelfCheck: () => cliCheck.run(),
     installCli: (agent) => cliInstall.install(agent),
+    updateCli: (agent) => cliInstall.update(agent),
     rememberSelection: (selection) => store.rememberSelection(selection),
     forgetOpenedChat: (sessionId) => store.forgetOpenedChat(sessionId),
     setShortcutRecording: (recording) => window.webContents.setIgnoreMenuShortcuts(recording),

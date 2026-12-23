@@ -90,9 +90,11 @@ import { recentGhTokens } from './accounts/recent-gh-tokens'
 import {
   findCliOnPath,
   findGitBashOnPath,
+  minimumCliVersion,
   requireCli,
   requireGh,
-  resolvePackageBin
+  resolvePackageBin,
+  updaterCommand
 } from './agents/adapters'
 import type { CliCommand } from './agents/cli-command'
 import { CliInstallService } from './agents/cli-install'
@@ -1261,8 +1263,11 @@ async function start(): Promise<void> {
   const cliInstall = new CliInstallService({
     platform,
     installer: (agent) => installerCommand(agent, normaliseEnvNames(process.env, platform)),
+    updater: async (agent) => updaterCommand(agent, await resolveShellPath()),
+    minimumVersion: minimumCliVersion,
     refresh: (agent) => cliCheck.refresh(agent),
-    emit
+    emit,
+    onInstalled: (agent) => void manager.restartOutdated(agent)
   })
   const accounts = new AccountService({
     shellEnv: resolveShellEnv,

@@ -1,7 +1,17 @@
-import { t } from '../renderer/src/strings/t'
-import type { CliReadErrors, CliVersions, VerifiedCliVersions } from './types'
+import { t, tAround } from '../renderer/src/strings/t'
+import type { AgentKind, CliReadErrors, CliVersions, VerifiedCliVersions } from './types'
 
 const VERIFIED_AGENTS = ['claude', 'codex'] as const
+
+export function isOlderVersion(version: string, minimum: string): boolean {
+  return version.localeCompare(minimum, undefined, { numeric: true }) < 0
+}
+
+/** Whether a session stopped because the agent's CLI is older than Moly needs. */
+export function saysCliTooOld(agent: AgentKind, message: string): boolean {
+  const [before, between, after] = tAround('errors.cliTooOld', ['bin', 'minimum'])
+  return message.startsWith(before + agent + between) && message.endsWith(after)
+}
 
 // Why a Claude or Codex version could not be read; either one keeps the CLI check from being verified.
 export function verifiedReadErrors(readErrors: CliReadErrors): string[] {

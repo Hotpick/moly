@@ -974,14 +974,14 @@ export interface CliCheck {
   results: SelfCheckResult[]
 }
 
-/** How an agent CLI install ended; `output` is the installer's, `folders` where Moly then looked for the CLI. */
+/** How an agent CLI install or update ended; `output` is the installer's, `folders` where Moly then looked for the CLI. */
 export type CliInstallResult =
   | { state: 'installed'; version: string; output: string; folders: string[] }
   | { state: 'failed'; reason: string; output: string; folders: string[] }
 
-export type CliInstallEvent = { type: 'cli-install'; agent: AgentKind } & (
-  { state: 'installing' } | CliInstallResult
-)
+export type CliInstallEvent = { type: 'cli-install'; agent: AgentKind } &
+  // `step` is what the installer is doing now: its latest output line, or Moly's own words.
+  ({ state: 'installing'; step?: string } | CliInstallResult)
 
 export interface AgentProcess {
   pid: number
@@ -1221,7 +1221,7 @@ export type MolyEvent =
   | { type: 'lid-put-back'; putBack: LidPutBack }
   | (ChatEvent & { sessionId: string })
   | { type: 'session-patch'; sessionId: string; patch: SessionPatch }
-  | { type: 'session-status'; sessionId: string; status: SessionStatus; error?: string }
+  | { type: 'session-status'; sessionId: string; status: SessionStatus; error?: string | null }
   | { type: 'session-options'; sessionId: string; options: SessionConfigOption[] }
   | { type: 'session-activity'; sessionId: string; activity: LiveSessionActivity }
   | { type: 'session-capabilities'; sessionId: string; steering: boolean }
@@ -1671,6 +1671,7 @@ export interface MolyApi {
   getCliCheck(): Promise<CliCheck>
   runSelfCheck(): Promise<CliCheck>
   installCli(agent: AgentKind): Promise<void>
+  updateCli(agent: AgentKind): Promise<void>
   rememberSelection(selection: RememberedSelection): Promise<void>
   forgetOpenedChat(sessionId: string): Promise<void>
   setShortcutRecording(recording: boolean): Promise<void>

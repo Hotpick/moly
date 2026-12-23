@@ -1,14 +1,17 @@
 import type { PermissionOption, SessionUpdate } from '@agentclientprotocol/sdk'
+import { realpath } from 'node:fs/promises'
 import { runFile } from '../process/spawn'
 import { createRequire } from 'node:module'
 import { type AgentKind, type PermissionPolicy } from '../../shared/types'
 import { t } from '../../renderer/src/strings/t'
+import { isOlderVersion } from '../../shared/cli-versions'
 import type { Platform } from '../../shared/platform'
 import { cleanAmbientEnv } from '../env-hygiene'
 import { normaliseEnvNames } from '../env/env-names'
 import { platform } from '../platform'
 import { paths } from '../paths'
 import { cliArgv, type CliCommand } from './cli-command'
+import { updateCommand } from './cli-update'
 import { codexCredentialDeny } from './codex-deny'
 import { windowsCredentialPlaces } from '../accounts/windows-credentials'
 import { cliSearchFolders, diskFiles, findCli, type FindCliDeps } from './find-cli'
@@ -157,6 +160,19 @@ export async function adapterCommand(
   }
 }
 
+export function minimumCliVersion(kind: AgentKind): string {
+  return ADAPTERS[kind].minimumVersion
+}
+
+/** What updates the CLI Moly starts for `kind`, with the env its package manager needs. */
+export async function updaterCommand(kind: AgentKind, pathValue: string): Promise<AdapterCommand> {
+  const cli = await requireCli(kind, pathValue)
+  return {
+    ...updateCommand(cli, await realpath(cli.command)),
+    env: agentEnv(cleanAmbientEnv(await resolveShellEnv()), pathValue)
+  }
+}
+
 /** How Moly looks a CLI up in the app: its own env and home, never its shims folder. */
 function appFindCliDeps(): FindCliDeps {
   return {
@@ -206,7 +222,7 @@ export function agentEnv(
 }
 
 function assertMinimumVersion(bin: string, version: string, minimum: string): void {
-  if (version.localeCompare(minimum, undefined, { numeric: true }) < 0) {
+  if (isOlderVersion(version, minimum)) {
     throw new Error(t('errors.cliTooOld', { bin, minimum }))
   }
 }

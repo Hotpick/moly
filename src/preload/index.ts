@@ -261,6 +261,7 @@ const api: MolyApi = {
   getCliCheck: invoke('getCliCheck'),
   runSelfCheck: invoke('runSelfCheck'),
   installCli: invoke('installCli'),
+  updateCli: invoke('updateCli'),
   rememberSelection: invoke('rememberSelection'),
   forgetOpenedChat: invoke('forgetOpenedChat'),
   setShortcutRecording: invoke('setShortcutRecording'),

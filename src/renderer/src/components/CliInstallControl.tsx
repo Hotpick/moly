@@ -74,7 +74,13 @@ function StatusLine({ status }: { status: CliStatus }): React.JSX.Element | null
   }
 }
 
-function Problem({ text, alert = false }: { text: string; alert?: boolean }): React.JSX.Element {
+export function Problem({
+  text,
+  alert = false
+}: {
+  text: string
+  alert?: boolean
+}): React.JSX.Element {
   return (
     <span role={alert ? 'alert' : undefined} className="flex min-w-0 items-start gap-1.5">
       <span className="mt-0.5">
@@ -85,7 +91,7 @@ function Problem({ text, alert = false }: { text: string; alert?: boolean }): Re
   )
 }
 
-function InstallDetails({
+export function InstallDetails({
   output,
   folders
 }: {

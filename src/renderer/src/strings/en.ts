@@ -2993,6 +2993,7 @@ export const en = {
     windowsOnly: 'Moly Lab installs agent CLIs on Windows only',
     install: 'Install',
     installing: 'Installing…',
+    checking: 'Checking the installed {agent} version…',
     failed: 'Install failed: {reason}',
     retry: 'Retry',
     startAgain: 'Start again',
@@ -3001,6 +3002,27 @@ export const en = {
     output: 'Installer output',
     noOutput: 'The installer printed nothing.',
     folders: 'Folders Moly Lab searched'
+  },
+  cliUpdate: {
+    update: 'Update now',
+    manual: 'How to update manually',
+    updating: 'Updating {agent}…',
+    preparing: 'Starting the updater…',
+    failed: 'Update failed: {reason}',
+    retry: 'Try again',
+    updated: '{agent} {version} is installed',
+    startAgain: 'Start again',
+    exitCode: 'The updater stopped with exit code {code}',
+    notFoundAfter: 'The updater finished but {agent} was not found',
+    stillOld:
+      'The updater finished, but {agent} is still {version}; {minimum} or newer is required',
+    manualHelp:
+      'In a terminal, run the command for the way {agent} was installed. Then start the session again.',
+    installer: 'Installer',
+    homebrew: 'Homebrew',
+    npm: 'npm',
+    winget: 'WinGet',
+    copyCommand: 'Copy command: {command}'
   },
   cliCheck: {
     grokUnchecked: 'Grok {version} has not been checked with Moly Lab (checked: {checked}).'

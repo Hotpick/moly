@@ -1039,6 +1039,15 @@
   }
 }
 
+@keyframes working-bar {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(334%);
+  }
+}
+
 @keyframes activity-pulse {
   0%,
   100% {
@@ -1080,6 +1089,10 @@
   *::after {
     transition: none !important;
     animation: none !important;
+  }
+  .working-bar {
+    width: 100%;
+    opacity: 0.5;
   }
 }
 
@@ -1427,6 +1440,11 @@
       repeating-linear-gradient(45deg, var(--st-error) 0 1px, transparent 1px 3px),
       repeating-linear-gradient(135deg, var(--st-error) 0 1px, transparent 1px 3px),
       color-mix(in srgb, var(--st-error) 40%, transparent);
+  }
+  .working-bar {
+    width: 30%;
+    background: var(--st-run);
+    animation: working-bar 1.6s var(--ease) infinite;
   }
   .test-bar-failed {
     background: repeating-linear-gradient(

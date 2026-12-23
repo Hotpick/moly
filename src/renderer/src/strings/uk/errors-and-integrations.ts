@@ -320,6 +320,7 @@ export const errorsAndIntegrations: Pick<Translation<'uk'>, KeysOf<'errors-and-i
     windowsOnly: 'Moly Lab встановлює CLI агентів лише у Windows',
     install: 'Встановити',
     installing: 'Встановлення…',
+    checking: 'Перевірка встановленої версії {agent}…',
     failed: 'Не вдалося встановити: {reason}',
     retry: 'Повторити',
     startAgain: 'Запустити знову',
@@ -328,6 +329,27 @@ export const errorsAndIntegrations: Pick<Translation<'uk'>, KeysOf<'errors-and-i
     output: 'Вивід інсталятора',
     noOutput: 'Інсталятор нічого не вивів.',
     folders: 'Теки, де шукала Moly Lab'
+  },
+  cliUpdate: {
+    update: 'Оновити зараз',
+    manual: 'Як оновити вручну',
+    updating: 'Оновлення {agent}…',
+    preparing: 'Запуск оновлення…',
+    failed: 'Не вдалося оновити: {reason}',
+    retry: 'Спробувати ще раз',
+    updated: 'Встановлено {agent} {version}',
+    startAgain: 'Запустити знову',
+    exitCode: 'Програма оновлення зупинилася з кодом виходу {code}',
+    notFoundAfter: 'Оновлення завершилося, але {agent} не знайдено',
+    stillOld:
+      'Оновлення завершилося, але {agent} досі має версію {version}; потрібна {minimum} або новіша',
+    manualHelp:
+      'Виконайте в терміналі команду для того способу, яким встановлено {agent}. Потім запустіть сесію знову.',
+    installer: 'Інсталятор',
+    homebrew: 'Homebrew',
+    npm: 'npm',
+    winget: 'WinGet',
+    copyCommand: 'Копіювати команду: {command}'
   },
   cliCheck: {
     grokUnchecked: 'Grok {version} ще не перевірено з Moly Lab (перевірено: {checked}).'

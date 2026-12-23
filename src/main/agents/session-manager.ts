@@ -115,6 +115,7 @@ import {
   taskSessions,
   previousSessions
 } from '../../shared/sessions'
+import { saysCliTooOld } from '../../shared/cli-versions'
 import { sessionErrorsAfter } from '../../shared/session-errors'
 import { t, tEnglish, type StringKey } from '../../renderer/src/strings/t'
 import type { AgentLogTarget } from './agent-log'
@@ -1530,7 +1531,24 @@ export class SessionManager {
         this.reportFailure(sessionId, error)
         throw error
       })
+      const { status } = this.session(sessionId)
+      if (status !== 'error' && this.sessionErrors[sessionId] !== undefined)
+        this.emitStatus(sessionId, status, null)
     })
+  }
+
+  /** Starts again every session that stopped because `agent`'s CLI was too old, once it is updated. */
+  async restartOutdated(agent: AgentKind): Promise<void> {
+    const outdated = this.deps.store.read((state) =>
+      state.sessions.filter(
+        (session) =>
+          session.agent === agent &&
+          isLiveSession(session) &&
+          saysCliTooOld(agent, this.sessionErrors[session.id] ?? '')
+      )
+    )
+    // A start that fails shows its reason on its own session and must not hold back the others.
+    await Promise.allSettled(outdated.map(({ id }) => this.restartSession(id)))
   }
 
   private async restartInStep(sessionId: string, options: RestartOptions = {}): Promise<void> {
@@ -5647,7 +5665,7 @@ export class SessionManager {
     return (identity ? identity.ai.accountId : session.accountId) ?? defaultLimitId(session.agent)
   }
 
-  private emitStatus(sessionId: string, status: SessionStatus, error?: string): void {
+  private emitStatus(sessionId: string, status: SessionStatus, error?: string | null): void {
     if (status !== 'running') this.setActivity(sessionId, { turnStartedAt: undefined })
     const sessions = this.deps.store.read((state) => state.sessions)
     const session = sessions.find(({ id }) => id === sessionId)

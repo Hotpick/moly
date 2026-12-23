@@ -296,6 +296,7 @@ export const errorsAndIntegrations: Pick<Translation<'es'>, KeysOf<'errors-and-i
     windowsOnly: 'Moly Lab instala las CLI de los agentes solo en Windows',
     install: 'Instalar',
     installing: 'Instalando…',
+    checking: 'Comprobando la versión instalada de {agent}…',
     failed: 'La instalación falló: {reason}',
     retry: 'Reintentar',
     startAgain: 'Volver a iniciar',
@@ -304,6 +305,27 @@ export const errorsAndIntegrations: Pick<Translation<'es'>, KeysOf<'errors-and-i
     output: 'Salida del instalador',
     noOutput: 'El instalador no mostró nada.',
     folders: 'Carpetas en las que buscó Moly Lab'
+  },
+  cliUpdate: {
+    update: 'Actualizar ahora',
+    manual: 'Cómo actualizar manualmente',
+    updating: 'Actualizando {agent}…',
+    preparing: 'Iniciando el actualizador…',
+    failed: 'La actualización falló: {reason}',
+    retry: 'Reintentar',
+    updated: '{agent} {version} está instalado',
+    startAgain: 'Volver a iniciar',
+    exitCode: 'El actualizador se detuvo con el código de salida {code}',
+    notFoundAfter: 'El actualizador terminó, pero no se encontró {agent}',
+    stillOld:
+      'El actualizador terminó, pero {agent} sigue en la versión {version}; se necesita {minimum} o posterior',
+    manualHelp:
+      'En una terminal, ejecuta el comando según cómo se instaló {agent}. Después, vuelve a iniciar la sesión.',
+    installer: 'Instalador',
+    homebrew: 'Homebrew',
+    npm: 'npm',
+    winget: 'WinGet',
+    copyCommand: 'Copiar comando: {command}'
   },
   cliCheck: {
     grokUnchecked: 'Grok {version} no se ha comprobado con Moly Lab (comprobadas: {checked}).'

@@ -83,6 +83,7 @@ export const GROUP_OF = {
   restart: 'rest',
   prompts: 'chat',
   cliInstall: 'errors-and-integrations',
+  cliUpdate: 'errors-and-integrations',
   cliCheck: 'errors-and-integrations',
   selfcheck: 'errors-and-integrations',
   goal: 'work',

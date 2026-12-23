@@ -1504,6 +1504,7 @@ const PAYLOADS: { [M in MolyMethod]: Params<Parameters<MolyApi[M]>> } = {
   getCliCheck: [],
   runSelfCheck: [],
   installCli: [['agent', agent]],
+  updateCli: [['agent', agent]],
   rememberSelection: [['selection', rememberedSelection]],
   forgetOpenedChat: [['sessionId', id]],
   setShortcutRecording: [['recording', flag]],

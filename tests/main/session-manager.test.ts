@@ -603,6 +603,41 @@ it('createTask whose agent fails to start resolves with the task and its session
   })
 })
 
+it('clears the error of a failed start once a restart the user asked for succeeds', async () => {
+  const initialize = vi
+    .spyOn(ControlledAgent.prototype, 'initialize')
+    .mockRejectedValueOnce(new Error('Too old'))
+  const manager = newManager()
+  const { session } = await manager.createTask({ projectId, title: 'Old', agent: 'claude' })
+  initialize.mockRejectedValueOnce(new Error('Still too old'))
+  await expect(manager.restartSession(session.id)).rejects.toThrow('Still too old')
+  expect(useMoly.getState().errors[session.id]).toBe('Still too old')
+  await manager.restartSession(session.id)
+  expect(useMoly.getState().errors[session.id]).toBeUndefined()
+  expect(store.get().sessions[0].status).toBe('idle')
+})
+
+it('starts again only the sessions an outdated CLI stopped, each on its own', async () => {
+  const initialize = vi.spyOn(ControlledAgent.prototype, 'initialize')
+  const tooOld = new Error(t('errors.cliTooOld', { bin: 'claude', minimum: '2.1.319' }))
+  const manager = newManager()
+  const stopped = async (error: Error): Promise<string> => {
+    initialize.mockRejectedValueOnce(error)
+    const task = await manager.createTask({ projectId, title: 'Old', agent: 'claude' })
+    return task.session.id
+  }
+  const first = await stopped(tooOld)
+  const second = await stopped(tooOld)
+  const other = await stopped(new Error('Not signed in'))
+  await manager.restartOutdated('codex')
+  expect(Object.keys(useMoly.getState().errors)).toHaveLength(3)
+  initialize.mockRejectedValueOnce(new Error('Broken'))
+  await manager.restartOutdated('claude')
+  const { errors } = useMoly.getState()
+  expect([errors[first], errors[second]].filter(Boolean)).toEqual(['Broken'])
+  expect(errors[other]).toBe('Not signed in')
+})
+
 it('createSession whose agent fails to start resolves with the session and its error card', async () => {
   const manager = newManager()
   const { task } = await manager.createTask({ projectId, title: 'Second', agent: 'claude' })

@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util'
 import { t } from '../../renderer/src/strings/t'
 import { messageOf } from '../../shared/errors'
 import type { Platform } from '../../shared/platform'
@@ -5,20 +6,39 @@ import type { AgentKind, CliCheck, CliInstallResult, MolyEvent } from '../../sha
 import { spawnProcess, type ChildProcess } from '../process/spawn'
 import { stopProcessTree } from '../process/stop-tree'
 import type { CliCommand } from './cli-command'
-import { installOutcome } from './cli-installers'
+import { installOutcome, lastLine, type InstallOutcome } from './cli-installers'
+import { updateOutcome } from './cli-update'
 
 // A vendor installer downloads a CLI of a few hundred MB; a stalled download must still end.
 export const INSTALL_DEADLINE_MS = 15 * 60_000
 export const INSTALL_OUTPUT_LIMIT_BYTES = 256 * 1024
 // The reason is read from the last line of stderr; its tail is all that is needed.
 const STDERR_LIMIT_BYTES = 16 * 1024
+const STEP_LIMIT = 200
+const HOMEBREW_STEP_MARK = /^==> /
 
 export interface CliInstallServiceDeps {
   platform: Platform
   installer: (agent: AgentKind) => CliCommand
+  updater: (agent: AgentKind) => Promise<CliCommand & { env: NodeJS.ProcessEnv }>
+  minimumVersion: (agent: AgentKind) => string
   /** Re-reads one CLI on a fresh PATH; `folders` are the ones that read searched. */
   refresh: (agent: AgentKind) => Promise<{ check: CliCheck; folders: string[] }>
   emit: (event: MolyEvent) => void
+  /** Called once a CLI is installed or updated, after its result event. */
+  onInstalled: (agent: AgentKind) => void
+}
+
+type RunnableCli = CliCommand & { env?: NodeJS.ProcessEnv }
+
+interface Task {
+  command: (agent: AgentKind) => RunnableCli | Promise<RunnableCli>
+  outcome: (
+    agent: AgentKind,
+    exitCode: number,
+    stderr: string,
+    version: string | null
+  ) => InstallOutcome
 }
 
 type InstallerEnd = { code: number } | { reason: string }
@@ -35,7 +55,7 @@ interface RunningInstaller {
   closed: Promise<void>
 }
 
-// Runs a vendor's installer, at most one per agent, then re-reads that CLI. Its progress and result reach
+// Runs a vendor's installer or updater, at most one per agent, then re-reads that CLI. Its progress and result reach
 // the app only as `cli-install` events. The output can hold paths under the user's home: it goes to the
 // renderer's Details only, never to a log.
 export class CliInstallService {
@@ -49,10 +69,22 @@ export class CliInstallService {
   install(agent: AgentKind): Promise<void> {
     if (this.deps.platform !== 'windows')
       return Promise.reject(new Error(t('cliInstall.windowsOnly')))
+    return this.start(agent, { command: this.deps.installer, outcome: installOutcome })
+  }
+
+  /** Updates an installed CLI to its latest version; settles and joins like install. */
+  update(agent: AgentKind): Promise<void> {
+    return this.start(agent, {
+      command: this.deps.updater,
+      outcome: (...ended) => updateOutcome(...ended, this.deps.minimumVersion(agent))
+    })
+  }
+
+  private start(agent: AgentKind, task: Task): Promise<void> {
     if (this.disposed) return Promise.reject(new Error(t('errors.quitting')))
     const existing = this.running.get(agent)
     if (existing) return existing
-    const run = this.run(agent).finally(() => this.running.delete(agent))
+    const run = this.run(agent, task).finally(() => this.running.delete(agent))
     this.running.set(agent, run)
     return run
   }
@@ -67,18 +99,24 @@ export class CliInstallService {
     )
   }
 
-  private async run(agent: AgentKind): Promise<void> {
+  private async run(agent: AgentKind, task: Task): Promise<void> {
     this.deps.emit({ type: 'cli-install', agent, state: 'installing' })
-    const result = await this.attempt(agent).catch((error: unknown): CliInstallResult =>
+    const result = await this.attempt(agent, task).catch((error: unknown): CliInstallResult =>
       failed(messageOf(error), '', [])
     )
     if (this.disposed) throw new Error(t('errors.quitting'))
     this.deps.emit({ type: 'cli-install', agent, ...result })
+    if (result.state === 'installed') this.deps.onInstalled(agent)
   }
 
-  private async attempt(agent: AgentKind): Promise<CliInstallResult> {
-    const { end, output, stderr } = await this.runInstaller(this.deps.installer(agent))
+  private async attempt(agent: AgentKind, task: Task): Promise<CliInstallResult> {
+    const showStep = (step: string): void =>
+      this.deps.emit({ type: 'cli-install', agent, state: 'installing', step })
+    const command = await task.command(agent)
     if (this.disposed) throw new Error(t('errors.quitting'))
+    const { end, output, stderr } = await this.runInstaller(command, showStep)
+    if (this.disposed) throw new Error(t('errors.quitting'))
+    showStep(t('cliInstall.checking', { agent: t(`vendor.${agent}`) }))
     let reading: { check: CliCheck; folders: string[] }
     try {
       reading = await this.deps.refresh(agent)
@@ -88,25 +126,34 @@ export class CliInstallService {
     const { check, folders } = reading
     const outcome =
       'code' in end
-        ? installOutcome(agent, end.code, stderr, check.current[agent])
+        ? task.outcome(agent, end.code, stderr, check.current[agent])
         : { kind: 'failed' as const, reason: end.reason }
     return outcome.kind === 'installed'
       ? { state: 'installed', version: outcome.version, output, folders }
       : failed(outcome.reason, output, folders)
   }
 
-  private async runInstaller(cli: CliCommand): Promise<InstallerRun> {
+  private async runInstaller(
+    cli: RunnableCli,
+    showStep: (step: string) => void
+  ): Promise<InstallerRun> {
     // stopProcessTree stops a process group on macOS, so the child must lead one there.
     const child = spawnProcess(cli.command, cli.args, {
       stdio: ['ignore', 'pipe', 'pipe'],
-      detached: true
+      detached: true,
+      env: cli.env
     })
     const closed = new Promise<void>((resolve) => child.once('close', () => resolve()))
     const running = { child, startedAt: Date.now(), closed }
     this.children.add(running)
     const output = new OutputTail(INSTALL_OUTPUT_LIMIT_BYTES)
     const stderr = new OutputTail(STDERR_LIMIT_BYTES)
-    child.stdout.on('data', (chunk: Buffer) => output.push(chunk))
+    child.stdout.on('data', (chunk: Buffer) => {
+      output.push(chunk)
+      const step = lastLine(stripVTControlCharacters(chunk.toString('utf8')))
+      if (step !== undefined && !this.disposed)
+        showStep(step.replace(HOMEBREW_STEP_MARK, '').slice(0, STEP_LIMIT))
+    })
     child.stderr.on('data', (chunk: Buffer) => {
       output.push(chunk)
       stderr.push(chunk)
