@@ -17,14 +17,16 @@ beforeEach(() => {
   useMoly.setState(useMoly.getInitialState(), true)
 })
 
-function stoppedChat(agent: AgentKind, message: string): HTMLDivElement {
+async function stoppedChat(agent: AgentKind, message: string): Promise<HTMLDivElement> {
   const state = {
     ...defaultState(),
     tasks: [taskOf('task')],
     sessions: [sessionOf('s1', { taskId: 'task', agent, status: 'error' })]
   }
   act(() => useMoly.setState({ state, errors: { s1: message } }))
-  return render(createElement(ChatView, { state, sessionId: 's1' })).container
+  const { container } = render(createElement(ChatView, { state, sessionId: 's1' }))
+  await act(async () => {})
+  return container
 }
 
 function mockUpdate(updateCli: () => Promise<CliUpdateStatus>): void {
@@ -43,7 +45,7 @@ it('updates the outdated CLI from the chat it stopped and shows the work until i
   const update = Promise.withResolvers<CliUpdateStatus>()
   const updateCli = vi.fn(() => update.promise)
   mockUpdate(updateCli)
-  const container = stoppedChat('codex', tooOld('codex'))
+  const container = await stoppedChat('codex', tooOld('codex'))
   const updating = t('updateCard.updating', { name: 'Codex' })
   await click(button(container, t('updateCard.update')))
   expect(updateCli).toHaveBeenCalledExactlyOnceWith('codex')
@@ -59,7 +61,7 @@ it('updates the outdated CLI from the chat it stopped and shows the work until i
 it('says why the update failed and offers another try', async () => {
   const updateCli = vi.fn(async () => idle)
   mockUpdate(updateCli)
-  const container = stoppedChat('codex', tooOld('codex'))
+  const container = await stoppedChat('codex', tooOld('codex'))
   const failure = { at: '2026-12-26T08:00:00Z', reason: 'EACCES', duringUpdate: true }
   act(() =>
     apply({
@@ -72,12 +74,14 @@ it('says why the update failed and offers another try', async () => {
   expect(updateCli).toHaveBeenCalledExactlyOnceWith('codex')
 })
 
-it('offers no update for another failure, another program or an agent Moly does not update', () => {
+it('offers no update for another failure, another program or an agent Moly does not update', async () => {
   mockUpdate(async () => idle)
   for (const [agent, message] of [
     ['codex', 'Not signed in'],
     ['codex', tooOld('gh')],
     ['grok', tooOld('grok')]
-  ] as const)
-    expect(() => button(stoppedChat(agent, message), t('updateCard.update'))).toThrow()
+  ] as const) {
+    const container = await stoppedChat(agent, message)
+    expect(() => button(container, t('updateCard.update'))).toThrow()
+  }
 })

@@ -331,7 +331,7 @@ function Chat(props: ChatViewProps): React.JSX.Element | null {
                 </div>
               )}
               {stopped && !session.limitHit && (
-                <ErrorCard key={session.id} session={session} message={stopped} />
+                <ErrorCard key={`error:${session.id}`} session={session} message={stopped} />
               )}
               <LiveActivity
                 activity={activity}

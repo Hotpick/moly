@@ -669,6 +669,16 @@ it('moves sessions off a CLI installed outside Moly once, asking no channel', as
   expect(npm.run).not.toHaveBeenCalled()
 })
 
+it('lets no stopped session go on with a CLI installed outside Moly that is still too old', async () => {
+  setAuto(false)
+  const { updater, deps } = updaterWith(fakeNpm().runner, { minimumVersion: () => '2.1.330' })
+  await updater.start()
+  installed = '2.1.329'
+  await updater.lookAtInstalled('claude')
+  expect(deps.releaseAtIdle).toHaveBeenCalledExactlyOnceWith('claude')
+  expect(deps.resumeOutdated).not.toHaveBeenCalled()
+})
+
 it('keeps the saved version and says nothing when the look cannot read one', async () => {
   setAuto(false)
   let version: string | null = null

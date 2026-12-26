@@ -638,31 +638,67 @@ it('what an outdated CLI stopped goes on once that CLI is replaced, and nothing 
   const initialize = vi.spyOn(ControlledAgent.prototype, 'initialize')
   const tooOld = new Error(t('errors.cliTooOld', { bin: 'claude', minimum: '2.1.319' }))
   const manager = newManager()
-  const stoppedBy = async (error: Error): Promise<string> => {
+  const stoppedBy = async (error: Error, text = '', orchestrated = false): Promise<string> => {
     initialize.mockRejectedValueOnce(error)
-    const { session } = await manager.createTask({ projectId, title: 'Old', agent: 'claude' })
+    const { session } = await manager.createTask({
+      projectId,
+      title: 'Old',
+      agent: 'claude',
+      orchestrated
+    })
+    if (!text) return session.id
+    initialize.mockRejectedValueOnce(error)
+    const failed = status(session.id, 'error')
+    await manager.sendPrompt(session.id, text)
+    await failed
     return session.id
   }
-  const waiting = await stoppedBy(tooOld)
+  const builder = await stoppedBy(tooOld, 'brief', true)
+  const sinceQuit = await stoppedBy(tooOld, 'held')
+  store.update(({ sessions }) => {
+    for (const session of sessions) if (session.id === sinceQuit) session.quitWork = []
+  })
+  const waiting = await stoppedBy(tooOld, 'hi')
   const empty = await stoppedBy(tooOld)
   const other = await stoppedBy(new Error('Not signed in'))
-  initialize.mockRejectedValueOnce(tooOld)
-  const failed = status(waiting, 'error')
-  await manager.sendPrompt(waiting, 'hi')
-  await failed
 
   manager.resumeOutdated('codex')
-  expect(Object.keys(useMoly.getState().errors)).toHaveLength(3)
-  const done = status(waiting, 'idle')
+  expect(Object.keys(useMoly.getState().errors)).toHaveLength(5)
+  const running = status(waiting, 'running')
   manager.resumeOutdated('claude')
-  await done
+  await running
+  await status(waiting, 'idle')
   expect(ControlledAgent.sent.map(({ text }) => text)).toEqual([expect.stringContaining('hi')])
+  expect(store.get().pendingPrompts.map(({ sessionId }) => sessionId)).toEqual([builder, sinceQuit])
   expect(useMoly.getState().errors).toEqual({ [other]: 'Not signed in' })
   expect(store.get().sessions.map(({ id, status }) => [id, status])).toEqual([
+    [builder, 'error'],
+    [sinceQuit, 'idle'],
     [waiting, 'idle'],
     [empty, 'idle'],
     [other, 'error']
   ])
+})
+
+it('still offers to send a failed message again once an outdated CLI is replaced', async () => {
+  const first = newManager()
+  const { session } = await first.createTask({ projectId, title: 'Old', agent: 'claude' })
+  const failed = status(session.id, 'error')
+  await first.sendPrompt(session.id, 'ERROR')
+  await failed
+  await first.shutdown()
+  openStore()
+  const tooOld = t('errors.cliTooOld', { bin: 'claude', minimum: '2.1.319' })
+  vi.spyOn(ControlledAgent.prototype, 'initialize').mockRejectedValueOnce(new Error(tooOld))
+  const manager = newManager()
+  await manager.openSession(session.id)
+  await vi.waitFor(() => expect(useMoly.getState().errors[session.id]).toBe(tooOld))
+  manager.resumeOutdated('claude')
+  expect(useMoly.getState().errors[session.id]).toBeUndefined()
+  expect(store.get().sessions[0]).toMatchObject({
+    status: 'error',
+    failedTurn: { action: 'resend' }
+  })
 })
 
 it('drops the notice of an outdated CLI once that CLI is replaced or starts, and keeps others', async () => {

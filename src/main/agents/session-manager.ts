@@ -2317,18 +2317,21 @@ export class SessionManager {
         )
         .map(({ id }) => id)
     )
-    for (const id of stopped) {
-      const resumed = this.nextQueued(id) ? this.drain(id) : this.readyAgain(id)
-      void resumed.catch((error: unknown) => this.reportFailure(id, error))
-    }
+    for (const id of stopped)
+      void this.goOnUpdated(id).catch((error: unknown) => this.reportFailure(id, error))
   }
 
-  // The chat is loaded first: an update that stops the session puts it out of memory.
-  private async readyAgain(sessionId: string): Promise<void> {
-    this.setStatus(sessionId, 'idle', null)
+  private async goOnUpdated(sessionId: string): Promise<void> {
+    const { failedTurn, taskId } = this.session(sessionId)
+    // The orchestrator tries its builders again itself, and knows by the error which never started.
+    const builder = this.task(taskId).builderSessionId === sessionId
+    // A message that failed before is sent again from the error card.
+    this.setStatus(sessionId, builder || failedTurn ? 'error' : 'idle', null)
+    // An update that stops the session puts its chat out of memory.
     await this.loadChat(sessionId)
     this.clearOutdatedNotice(sessionId)
     this.saveDormantTranscript(sessionId)
+    if (!builder) await this.drain(sessionId)
   }
 
   // Starts of the agent wait for its update to settle, at most deadlineMs; the updater reports the

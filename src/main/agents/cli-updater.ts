@@ -234,7 +234,9 @@ export class CliUpdater {
     // The new version is saved; what follows cannot make it a failure.
     try {
       if (release) this.deps.releaseAtIdle(agent)
-      this.deps.resumeOutdated(agent)
+      const { installed } = this.saved(agent)
+      if (installed !== null && compareVersions(installed, this.deps.minimumVersion(agent)) >= 0)
+        this.deps.resumeOutdated(agent)
       await this.deps.refresh(agent)
     } catch (error) {
       console.error('Following up on the changed CLI failed', messageOf(error))
