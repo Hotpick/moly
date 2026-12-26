@@ -3,25 +3,29 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { messageOf } from '../../shared/errors'
 import type {
+  AccountHealth,
   AppState,
   CliCheck,
-  CliVersions,
   MolyEvent,
-  SelfCheckResult
+  SelfCheckResult,
+  VerifiedCliVersions
 } from '../../shared/types'
 import type { StartOptions } from '../agents/acp-session'
 import { ProcessGroupTerminationError } from '../agents/process-group'
-import { verifiedReadErrors } from '../../shared/cli-versions'
+import { cliCheckState, selfCheckFailed } from '../../shared/cli-versions'
 import { readCliVersions, type CliReading } from '../agents/cli-check'
 import { SELF_CHECKS, type SelfCheck, type SelfCheckContext } from './checks'
 
 export interface SelfCheckDeps {
-  onSpawn?: StartOptions['onSpawn']
+  onRecord?: StartOptions['onRecord']
   onStopped?: StartOptions['onStopped']
   signal?: AbortSignal
   pathValue: string
+  nodeRunner: string
   state: () => AppState
-  record?: (versions: CliVersions) => void
+  health: () => Promise<AccountHealth[]>
+  limits: SelfCheckContext['limits']
+  record?: (versions: VerifiedCliVersions) => void
   emit?: (event: MolyEvent) => void
   checks?: SelfCheck[]
   versions?: (pathValue: string) => Promise<CliReading>
@@ -42,29 +46,34 @@ export async function runSelfCheck(deps: SelfCheckDeps): Promise<CliCheck> {
   }
   emit?.({ type: 'cli-check', check: { ...check, state: 'running' } })
   try {
+    const health = await deps.health()
     const results: SelfCheckResult[] = []
     for (const selfCheck of deps.checks ?? SELF_CHECKS) {
       if (deps.signal?.aborted) break
       results.push(
         await runOne(selfCheck, {
           pathValue,
+          nodeRunner: deps.nodeRunner,
           state,
+          health,
+          limits: deps.limits,
           tmpRoot,
           signal: deps.signal,
-          onSpawn: deps.onSpawn,
+          onRecord: deps.onRecord,
           onStopped: deps.onStopped,
           molylabMcp: deps.molylabMcp
         })
       )
     }
-    const passed =
-      !deps.signal?.aborted &&
-      results.every(({ ok }) => ok) &&
-      verifiedReadErrors(readErrors).length === 0
-    if (passed) record?.(current)
-    check = passed
-      ? { current, readErrors, verified: current, state: 'verified', results }
-      : { ...check, results }
+    check = { ...check, results }
+    if (deps.signal?.aborted) return check
+    const verified = verifiedAfter(check)
+    record?.(verified)
+    check = {
+      ...check,
+      verified,
+      state: cliCheckState(current, verified, readErrors, results)
+    }
     return check
   } finally {
     emit?.({ type: 'cli-check', check })
@@ -72,11 +81,19 @@ export async function runSelfCheck(deps: SelfCheckDeps): Promise<CliCheck> {
   }
 }
 
+// An agent that failed, or whose version could not be read, keeps the version saved before.
+function verifiedAfter({ current, readErrors, verified, results }: CliCheck): VerifiedCliVersions {
+  const version = (agent: keyof VerifiedCliVersions): string | null =>
+    readErrors[agent] !== null || selfCheckFailed(results, agent) ? verified[agent] : current[agent]
+  return { claude: version('claude'), codex: version('codex') }
+}
+
 async function runOne(check: SelfCheck, ctx: SelfCheckContext): Promise<SelfCheckResult> {
+  const { id, agent } = check
   try {
-    return { id: check.id, ...(await check.run(ctx)) }
+    return { id, agent, ...(await check.run(ctx)) }
   } catch (error) {
     if (error instanceof ProcessGroupTerminationError) throw error
-    return { id: check.id, ok: false, detail: messageOf(error) }
+    return { id, agent, state: 'failed', detail: messageOf(error) }
   }
 }

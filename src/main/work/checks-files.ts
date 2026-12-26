@@ -21,6 +21,7 @@ const fileSchema = z.object({
         z.object({
           fresh: z.boolean(),
           confirmed: z.number().int().min(0).optional(),
+          skipped: z.literal(true).optional(),
           findings: z.array(findingSchema.extend({ id: z.string() }))
         })
       ),
@@ -77,13 +78,16 @@ export class ChecksFiles {
   }
 
   // Deletes the files of chains no session continues, and leftovers of writes a crash cut short.
-  async sweep(sessions: Pick<Session, 'id' | 'work'>[]): Promise<void> {
+  async sweep(
+    sessions: Pick<Session, 'id' | 'work'>[],
+    deletable: (chains: string[]) => string[]
+  ): Promise<void> {
     const names = await unlessCode('ENOENT', [], readdir(this.dir))
     const chains = names.flatMap((name) => {
       const chain = name.endsWith('.json') ? name.slice(0, -'.json'.length) : ''
       return name !== STATS_FILE && CHAIN.test(chain) ? [chain] : []
     })
-    await this.remove(orphanChains(chains, sessions))
+    await this.remove(deletable(orphanChains(chains, sessions)))
     await Promise.all(
       names.filter((name) => TEMPORARY.test(name)).map((name) => unlinkGone(join(this.dir, name)))
     )

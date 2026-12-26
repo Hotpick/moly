@@ -27,13 +27,13 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
     chatgptInstructions:
       'У ChatGPT відкрийте Налаштування → Сервери MCP → Додати сервер → STDIO. Використовуйте поля command, args і env нижче.',
     once: 'Цей блок містить ваш токен і показується лише один раз. Збережіть його зараз. Якщо ви його втратите, відключіть програму й підключіть знову.',
-    copy: 'Скопіювати блок налаштування',
+    copy: 'Скопіювати блок налаштувань',
     copied: 'Скопійовано',
     dismiss: 'Готово',
     saveFailed: 'Не вдалося зберегти доступ програм. Спробуйте ще раз.',
     connectFailed: 'Не вдалося підключити програму. Спробуйте ще раз.',
-    disconnectFailed: 'Не вдалося зберегти відключення. Спробуйте ще раз.',
-    copyFailed: 'Не вдалося скопіювати блок налаштування. Виділіть і скопіюйте його вручну.',
+    disconnectFailed: 'Не вдалося відключити програму. Спробуйте ще раз.',
+    copyFailed: 'Не вдалося скопіювати блок налаштувань. Виділіть і скопіюйте його вручну.',
     disabledError: 'Увімкніть доступ для програм на цьому Mac, перш ніж підключати програму.',
     spaceMissing: 'Цей простір більше не існує. Виберіть інший.',
     working: 'Збереження…'
@@ -41,21 +41,21 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
 
   outsideApps: {
     bridgeOpenMoly:
-      'Відкрийте Moly на цьому Mac і ввімкніть підключені застосунки в налаштуваннях, потім спробуйте ще раз.',
+      'Відкрийте Moly на цьому Mac і ввімкніть доступ для програм у налаштуваннях. Потім спробуйте ще раз.',
     bridgeReconnect:
-      'Підключіть цей застосунок знову в налаштуваннях Moly та скопіюйте новий токен.',
+      'Повторно підключіть цю програму в налаштуваннях Moly та скопіюйте новий токен.',
     bridgeTimeout: 'Moly надто довго відповідає. Спробуйте коротший скрипт.',
     bridgeConfiguration:
       'Скопіюйте повну конфігурацію підключення з налаштувань Moly, потім спробуйте ще раз.',
-    bridgeParseError: 'Застосунок надіслав некоректний JSON.',
-    bridgeInvalidRequest: 'Застосунок надіслав некоректний запит MCP.',
+    bridgeParseError: 'Програма надіслала некоректний JSON.',
+    bridgeInvalidRequest: 'Програма надіслала некоректний запит MCP.',
     addressFailed:
       'Підключені програми не можуть знайти Moly: не вдалося зберегти її адресу ({error}). Вимкніть і знову ввімкніть «Програми» в налаштуваннях.'
   },
   limits: {
     startWindow: 'Автозапуск 5-годинного ліміту',
     autoStartSummary:
-      'Коли 5-годинний ліміт скидається, Moly надсилає одне коротке повідомлення найдешевшій моделі, щоб наступні 5 годин почали відлік, поки ніхто не працює. Вимкнути можна для кожного акаунта нижче.',
+      'Коли 5-годинний ліміт скидається, Moly надсилає одне коротке повідомлення найдешевшій моделі, щоб почався відлік наступних 5 годин, навіть якщо ніхто не працює. Нижче можна вимкнути автозапуск для окремих акаунтів.',
     cadence:
       'Використання зчитується кожні {read} хв; після невдалого зчитування — ще раз через {retries} хв, далі кожні {read} хв. Вхід перевіряється кожні {check} хв.',
     andJoin: '{list} і {last}',
@@ -96,6 +96,7 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
     rowMenu: 'Дії для {account}',
     moveSessions: 'Перемістити сесії',
     noSessionsToMove: 'Немає запущених сесій для переміщення',
+    openClaudeUsage: 'Відкрити використання Claude',
     grokSpend: '{cost} цього тижня',
     shortWindow: { fiveHour: '5 годин', weekly: 'Тиждень' },
     noPercent: '—',
@@ -119,6 +120,7 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
     hit: '{agent} вичерпав {window}. Скидання {time}.',
     estimated: ' (орієнтовно)',
     window: { fiveHour: '5-годинний ліміт', weekly: 'тижневий ліміт', usage: 'ліміт використання' },
+    modelWeeklyLimit: 'тижневий ліміт {model}',
     continue: 'Продовжити зараз',
     handoff: 'Передати іншому агенту',
     handoffTo: 'Передати {agent}',
@@ -139,6 +141,9 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
       countdown: 'через {time}',
       back: '⏸ з {time}'
     },
+    model: { fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' },
+    modelWeekly: '{model}: тиждень',
+    tone: { room: 'Запас', near: 'Майже', full: 'Вичерпано' },
     frozenTag: {
       until: '❄ до {time}',
       plain: '❄ заморожено'
@@ -174,6 +179,27 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
       noOther: 'Немає іншого акаунта {vendor}, куди перемістити сесії. Вони залишаться на цьому.',
       moveFailed: 'Не вдалося перемістити всі сесії: {message}'
     },
+    historyReadFailed:
+      'Не вдалося прочитати збережену історію лімітів ({code}). Нові показники зберігаються лише до перезапуску Moly; збережений файл залишається як є.',
+    historyWriteFailed: 'Не вдалося зберегти історію лімітів ({code}). Спробуємо ще раз.',
+    history: {
+      summary: {
+        one: '{account}: витрата лімітів за останній {count} день. {lines}',
+        few: '{account}: витрата лімітів за останні {count} дні. {lines}',
+        many: '{account}: витрата лімітів за останні {count} днів. {lines}'
+      },
+      empty: {
+        one: 'За останній {count} день ще немає показів.',
+        few: 'За останні {count} дні ще немає показів.',
+        many: 'За останні {count} днів ще немає показів.'
+      },
+      daysAgo: { one: '{count} день тому', few: '{count} дні тому', many: '{count} днів тому' },
+      line: '{label} {value}',
+      modelWeek: 'Тиждень · {model}',
+      end: 'зараз',
+      noValue: '–',
+      readFailed: 'Не вдалося прочитати історію лімітів: {message}'
+    },
     short: { fiveHour: '5 год', weekly: 'Тиждень' },
     account: '{vendor} ({label})',
     pace: 'Минуло вікна: {percent}%',
@@ -181,14 +207,14 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
   },
   isolation: {
     launcherPathUnsupported:
-      'Moly Lab не може записати захист команд: командні файли Windows не можуть містити шлях {path}. Встановіть Moly Lab на той самий диск, що й папка користувача, у папку, шлях до якої містить лише латинські літери, цифри, пробіли та звичайні розділові знаки й не містить лапок.',
+      'Moly не може записати захист команд: командні файли Windows не можуть містити шлях {path}. Встановіть Moly на той самий диск, що й папка користувача, у папку, шлях до якої містить лише латинські літери, цифри, пробіли та звичайні розділові знаки й не містить лапок.',
     installFailed: 'Не вдалося встановити захист сесії: {message}'
   },
   strict: {
     linkInvalid: 'Введіть шлях усередині домашньої папки, наприклад .nvm або .config/mise',
     folderUnreadable:
-      'Moly Lab не може прочитати {path}, тому не може перевірити, чи немає там посилань на приватні папки',
-    linkMolylab: 'До власної папки Moly Lab ніколи не надається доступ у суворому режимі',
+      'Moly не може прочитати {path}, тому не може перевірити, чи немає там посилань на приватні папки',
+    linkMolylab: 'До власної папки Moly ніколи не надається доступ у суворому режимі',
     linkLibrary:
       'Надайте доступ до папки всередині Library, наприклад Library/Keychains, а не до самої Library',
     linkStartupFile: 'До файлів запуску оболонки ніколи не надається доступ у суворому режимі',
@@ -213,7 +239,7 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
       command: 'Команди',
       plugin: 'Плагіни',
       hook: 'Хуки',
-      mcp: 'Сервери MCP',
+      mcp: 'MCP-сервери',
       setting: 'Налаштування',
       claudemd: 'CLAUDE.md',
       agentsmd: 'AGENTS.md'
@@ -257,7 +283,7 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
       missing: 'не знайдено',
       'never-shared': 'доступ не надається ніколи',
       invalid: 'не дозволено',
-      loop: 'веде в папку Moly Lab'
+      loop: 'веде в папку Moly'
     },
     failed: 'Не вдалося змінити ізоляцію цього простору. Спробуйте ще раз.',
     configTitle: 'Навички, плагіни та хуки',
@@ -287,9 +313,6 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
       '{label}: потрібно ввійти знову. Промпт буде надіслано знову, щойно вхід буде виконано.',
     hitContinue: '{agent} вичерпав {window}. Продовжить о {time}.',
     hitReset: '{agent} вичерпав {window}. Скидання о {time}.',
-    fiveHour: '5-годинний ліміт',
-    weekly: 'тижневий ліміт',
-    usage: 'ліміт використання',
     resetNotice: 'Ліміт скинуто; продовжуємо.',
     resumed: '{agent} продовжує після скидання ліміту'
   },
@@ -327,11 +350,21 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
     noTarget:
       '{agent} не може працювати в цьому просторі. Спершу додайте акаунт {agent} у налаштуваннях простору.',
     summaryUnfinished: 'Хід із підсумком для передачі не завершився',
-    stoppedAgent: 'Агент не зупинився, тому Moly Lab зупинив його процес.',
+    stoppedAgent: 'Агент не зупинився, тому Moly зупинила його процес.',
     stopFailed:
       'Не вдалося зупинити поточну роботу: {message}. Перемикання чекає, доки вона завершиться.',
     workingTitle: 'Ця сесія працює',
-    workingQuestion: 'Зупинити поточну роботу й продовжити на {label}?'
+    workingQuestion: 'Зупинити поточну роботу й продовжити на {label}?',
+    notSwitched: {
+      autoOff: 'Не перемкнено: автоматичне перемикання вимкнено (Налаштування).',
+      noOther: 'Не перемкнено: у цьому просторі немає іншого акаунта {agent}.',
+      allExhausted: 'Не перемкнено: інші акаунти {agent} теж досягли ліміту.',
+      frozen: 'Не перемкнено: акаунт {agent} із запасом заморожено.',
+      needSignIn: 'Не перемкнено: в акаунт {agent} із запасом треба увійти знову (Акаунти).',
+      failedRecently: 'Не перемкнено: перемикання на інший акаунт {agent} не вдалося.',
+      compareLimit:
+        'Не перемкнено: порівняння вже використовує стільки акаунтів, скільки ви дозволили («Налаштування › Порівняти агентів»).'
+    }
   },
   identity: {
     title: 'Профіль',
@@ -342,7 +375,7 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
     grokNone: 'Немає',
     githubAccountId: 'Акаунт GitHub',
     commitName: 'Ім’я для комітів',
-    commitEmail: 'Email для комітів',
+    commitEmail: 'Електронна адреса для комітів',
     sshKeyPath: 'Приватний ключ SSH',
     pickKey: 'Вибрати приватний ключ',
     inherit: 'Успадкувати ({value})',
@@ -359,7 +392,7 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
   },
   spaceAccounts: {
     title: 'Акаунти',
-    lead: 'Сесії в цьому просторі використовують лише ці акаунти й стартують на тому, де залишилось найбільше. Moly Lab блокує звичні команди, що їх перемикають, але агенти працюють від імені вашого користувача Mac, тож Moly Lab не може завадити агенту прочитати входи інших ваших просторів.',
+    lead: 'Сесії в цьому просторі використовують лише ці акаунти й стартують на тому, де залишилось найбільше. Moly блокує звичні команди, що їх перемикають, але агенти працюють від імені вашого користувача Mac, тож Moly не може завадити агенту прочитати входи інших ваших просторів.',
     left: 'залишилось {percent}%',
     notRead: 'ще не зчитано',
     remove: 'Прибрати {name} з цього простору',
@@ -415,7 +448,7 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
     days: 'Дні',
     time: 'Час',
     awake:
-      'Запуски відбуваються, лише поки Mac не спить і Moly відкрита. Пропущений за цей час запуск не наздоганяється.',
+      'Розклад діє, лише коли Mac не в режимі сну й Moly відкрита. Пропущені запуски не переносяться на пізніше.',
     next: 'Наступний запуск {when}',
     pausedWord: 'Пауза',
     pausedHint:
@@ -439,7 +472,7 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
       started: 'Запущено',
       unopened: 'Не відкрито',
       failed: 'Помилка',
-      missed: 'Пропущено: Mac спав або Moly була закрита',
+      missed: 'Пропущено: Mac був у режимі сну або Moly була закрита',
       working: 'Пропущено: попередній запуск ще працював',
       cap: 'Пропущено: досягнуто денної межі',
       'no-account': 'Пропущено: немає вільного акаунта'
@@ -493,6 +526,21 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
     idleReaperHelp:
       'Зупиняє агентів після періоду бездіяльності, щоб звільнити пам’ять. Їхні чати лишаються доступними, а агенти знову підключаються, коли їх відкрити.',
     idleReaperInvalid: 'Введіть ціле число хвилин, більше за нуль.',
+    keepAgentsUpdated: 'Тримати Claude Code і Codex в актуальній версії',
+    keepAgentsUpdatedHelp:
+      'Moly перевіряє версії раз на день. Якщо ввімкнено, вона ще й сама оновлює CLI, поки жодна її сесія не працює. В інших випадках оновлення пропонує картка праворуч унизу: сесії, що працюють, перезапустяться на новій версії й продовжать.',
+    cliUpdates: {
+      versions: 'Встановлена: {installed} · Остання: {latest}',
+      notFound: 'не знайдена',
+      unreadable: 'версію не вдалося прочитати',
+      notChecked: 'ще не перевірена',
+      notReported: 'інсталятор не повідомляє',
+      checking: 'Перевірка…',
+      updated: 'Оновлено: {time}',
+      neverUpdated: 'Moly її ще не оновлювала',
+      failed: 'Не вдалося оновити: {reason}',
+      checkNow: 'Перевірити зараз'
+    },
     tasksOnThisMac: 'Завдань одночасно на цьому Mac',
     machineStatus: {
       one: 'Цей Mac: {cores} ядро, {memoryGB} ГБ · зараз зайнято {busyPct}%',
@@ -536,7 +584,7 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
     off: 'Вимкнено',
     awakeHelp: 'Не дає засинати під час простою. Що робить закрита кришка, задається нижче.',
     macSleepPermissionPrompt:
-      'Moly Lab хоче змінити, чи може вона вимикати й вмикати сон Mac, поки працюють агенти.',
+      'Moly хоче змінити, чи може вона вимикати й вмикати сон Mac, поки працюють агенти.',
     lid: {
       title: 'Із закритою кришкою',
       menuNote:
@@ -598,7 +646,33 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
     summaryLanguageHelp:
       'Підсумки цілей, нотатки «готово» та відповіді оркестратора пишуться цією мовою.',
     about: 'Про програму',
-    build: 'Moly Lab {version} · зібрано {builtAt}',
+    build: 'Moly {version} · зібрано {builtAt}',
+    updatesFromReleases: 'Оновлення надходять із релізів Moly на GitHub.',
+    releaseUpdate: {
+      checkNow: 'Перевірити зараз',
+      checking: 'Перевіряю оновлення…',
+      upToDate: 'У вас остання версія Moly.',
+      downloading: 'Завантажую Moly {version}…',
+      downloaded: 'Moly {version} завантажено.',
+      checkFailed: 'Не вдалося перевірити оновлення: {reason}',
+      downloadFailed: 'Не вдалося завантажити Moly {version}: {reason}',
+      installFailed: 'Не вдалося встановити Moly {version}: {reason}',
+      log: 'Moly не вдалося перевірити, завантажити або встановити реліз: {detail}',
+      reason: {
+        badAnswer: 'сервер оновлень відповів не так, як очікувалося.',
+        unexpected: 'неочікувана помилка ({code}).',
+        unreachable: 'сервер оновлень недоступний ({code}).',
+        noFile: 'в останньому релізі немає файлу оновлення для цієї системи.',
+        damaged: 'завантажений файл пошкоджено.',
+        foreignSignature: 'завантажений файл підписано не видавцем Moly.',
+        signatureUnread: 'не вдалося перевірити підпис завантаженого файлу.',
+        systemRefused: 'macOS не прийняла оновлення. {detail}',
+        systemSilent: 'macOS не відповіла вчасно.',
+        notFinished: 'встановлення не завершилося.',
+        installerNotStarted: 'не вдалося запустити інсталятор ({code}).',
+        notThisComputer: 'MOLY_UPDATE_FEED має бути http-адресою з портом на цьому комп’ютері.'
+      }
+    },
     changelog: 'Список змін',
     help: 'Довідка',
     accounts: 'Акаунти',
@@ -622,9 +696,10 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
       many: '{count} серверів MCP без секрету'
     },
     version: 'v{version}',
-    aboutVersion: 'Про Moly Lab {version}',
+    aboutVersion: 'Про Moly {version}',
     cliMissing: 'не встановлено',
-    openChangelog: 'Відкрити'
+    openChangelog: 'Відкрити',
+    changeGroups: { new: 'Нове', improved: 'Поліпшено', fixed: 'Виправлено' }
   },
   accounts: {
     lead: 'Додавання акаунта відкриває офіційну сторінку входу у вашому браузері.',
@@ -648,7 +723,12 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
     waiting: 'Завершіть вхід у браузері.',
     sameEmail: 'Та сама пошта, що й у {label}, — додано як окремий профіль',
     remove: 'Прибрати',
-    removeConfirm: 'Прибирає акаунт із Moly Lab і видаляє його папку.',
+    removeConfirm: 'Прибирає акаунт із Moly і видаляє його папку.',
+    ghConnect: 'Підключити {login}',
+    ghConnectHint: 'Вхід у gh на цьому комп’ютері вже виконано. Браузер не потрібен.',
+    disconnect: 'Відключити',
+    disconnectConfirm:
+      'Відключає акаунт в усіх просторах і видаляє його папку в Moly. Вхід у gh у вашому терміналі збережеться.',
     codeCopied: 'Код скопійовано. Вставте його на сторінці GitHub, що відкрилася.',
     copyCode: 'Скопіювати код',
     openGithub: 'Відкрити GitHub',
@@ -666,10 +746,7 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
   vendor: {
     claude: 'Claude',
     codex: 'Codex',
-    grok: 'Grok',
-    claudePlate: 'CL',
-    codexPlate: 'CX',
-    grokPlate: 'GK'
+    grok: 'Grok'
   },
   accountsPage: {
     lead: 'Скільки використано з кожного тарифу і коли ліміт скинеться.',
@@ -751,5 +828,62 @@ export const accountsAndSettings: Pick<Translation<'uk'>, KeysOf<'accounts-and-s
     back: 'назад',
     open: 'відпустіть, щоб відкрити',
     cancel: 'скасувати'
+  },
+  projectSecrets: {
+    badName:
+      'Назва секрету складається з латинських літер, цифр і підкреслень, до 128 знаків, і не починається з цифри.',
+    reservedName:
+      'Moly задає або захищає {name} у кожній сесії, тому це не може бути назвою секрету. Виберіть іншу назву.',
+    nameTaken: 'У проєкті вже є секрет {name}. Щоб змінити значення, використайте цю назву.',
+    emptyValue: 'Введіть значення секрету.',
+    multilineValue:
+      'Значення секрету має бути одним рядком, без розривів рядків і нульових символів.',
+    longValue: 'Значення секрету довше, ніж уміщує змінна середовища.',
+    unknown: 'У проєкті немає секрету {name}.',
+    saveFailed: 'Не вдалося зберегти секрет {name}: {reason}',
+    removeFailed: 'Не вдалося видалити секрет {name}: {reason}. Він лишається в проєкті.',
+    requestMissing: 'Цей запит секрету більше не чекає відповіді.',
+    notAsked: 'У цьому запиті не було {name}.',
+    valueRefused: '{name}: {reason}',
+    card: {
+      wants: {
+        one: '{agent} просить {count} секрет',
+        few: '{agent} просить {count} секрети',
+        many: '{agent} просить {count} секретів'
+      },
+      waiting: { one: 'Чекає на значення', few: 'Чекає на значення', many: 'Чекає на значення' },
+      show: 'Показати {name}',
+      decline: 'Відхилити',
+      keep: 'Кожне значення — один рядок, до {max} знаків. Агент дізнається назву і те, чи збережено значення, але не саме значення.',
+      saved: {
+        one: '{names}: збережено. Нові сесії в цьому проєкті отримають його; перезапустіть цю сесію, щоб передати його агенту.',
+        few: '{names}: збережено. Нові сесії в цьому проєкті отримають їх; перезапустіть цю сесію, щоб передати їх агенту.',
+        many: '{names}: збережено. Нові сесії в цьому проєкті отримають їх; перезапустіть цю сесію, щоб передати їх агенту.'
+      },
+      declined: 'Відхилено. Агенту сказали «ні» для {names}, і він продовжує без них.',
+      failed: 'Не вдалося відповісти на цей запит секрету.'
+    },
+    title: 'Секрети',
+    lead: 'Значення зберігаються у вашому Keychain. Кожна нова сесія в цьому проєкті отримує кожне з них як змінну середовища з цією назвою. Moly ніколи не показує значення, а агентам його не віддають у результатах інструментів.',
+    empty:
+      'Секретів поки немає. Додайте один, щоб його отримувала кожна нова сесія в цьому проєкті.',
+    add: 'Додати секрет',
+    test: 'Перевірити',
+    testing: 'Перевірка…',
+    notTested: 'Не перевірено',
+    tested: 'Щойно перевірено. Значення перевіряються, але не показуються.',
+    name: 'Назва',
+    value: 'Значення',
+    valueHint: 'Один рядок, до {max} знаків. Зберігається один раз і більше не показується.',
+    newValueFor: 'Нове значення для {name}',
+    replace: 'Замінити',
+    replaceName: 'Замінити {name}',
+    setValue: 'Задати значення',
+    setValueFor: 'Задати значення для {name}',
+    removeName: 'Видалити {name}',
+    removeAsk: 'Видалити {name}? Нові сесії його не отримають.',
+    restart: 'Запущені сесії зберігають попередній набір до перезапуску.',
+    save: 'Зберегти',
+    testFailed: 'Не вдалося перевірити секрети: {reason}'
   }
 }

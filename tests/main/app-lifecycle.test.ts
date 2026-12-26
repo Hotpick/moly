@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
   exitLog: vi.fn<(line: string) => void>(),
   quit: vi.fn(),
   relaunch: vi.fn(),
+  exit: vi.fn(),
   softRestart: async (): Promise<void> => {},
   prepareRestart: vi.fn<(mode: string, hooks: unknown) => Promise<void>>(async () => {}),
   update: vi.fn(),
@@ -52,13 +53,17 @@ vi.mock('electron', async () => {
     whenReady: async () => {},
     setPath: vi.fn(),
     getPath: () => '/tmp/moly-test',
+    getName: () => 'Moly',
+    setName: vi.fn(),
     getVersion: () => '0.0.0',
     getAppPath: () => '.',
     getLocale: () => 'en-US',
     getPreferredSystemLanguages: () => ['en-US'],
     requestSingleInstanceLock: () => true,
+    setAboutPanelOptions: vi.fn(),
     quit: h.quit,
     relaunch: h.relaunch,
+    exit: h.exit,
     dock: { hide: vi.fn(), setBadge: vi.fn() }
   })
   const display = { id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1080 } }
@@ -111,6 +116,11 @@ vi.mock('electron', async () => {
     }
   }
 })
+// The suite exercises the macOS start path; Linux would refuse to start before it.
+vi.mock('../../src/main/platform', async () => ({
+  platform: 'mac',
+  systemSupported: true
+}))
 vi.mock('../../src/main/window-memory', () => ({
   readSavedWindow: () => null,
   rememberWindow: () => ({ flush: async () => {} })
@@ -124,6 +134,8 @@ vi.mock('../../src/main/store', async (original) => ({
     constructor() {
       h.order.push('store')
     }
+    recoveredFrom = null
+    restoredAt = null
     get = defaultState
     read = <T>(select: (state: AppState) => T): T => select(defaultState())
     update = h.update
@@ -178,6 +190,16 @@ vi.mock('../../src/main/preview/cdp/preview-leases', () => ({
 vi.mock('../../src/main/selfcheck/service', () => ({
   CliCheckService: class {
     cancel = h.cancel
+  }
+}))
+// The real updater would look up and run the machine's own Claude Code and Codex.
+vi.mock('../../src/main/agents/cli-updater', () => ({
+  pausedAgent: () => null,
+  CliUpdater: class {
+    start = vi.fn(async () => {})
+    sessionsChanged = vi.fn()
+    lookAtInstalled = vi.fn(async () => {})
+    dispose = vi.fn(async () => {})
   }
 }))
 vi.mock('../../src/main/comms/loopback-server', () => ({

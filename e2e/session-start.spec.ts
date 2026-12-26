@@ -8,12 +8,12 @@ import {
   close,
   launch,
   launchApp,
+  quitCopy,
   seedStartAccount,
   TURN,
   waitForAgentStart,
   type Launched
 } from './launch'
-import { fakeAgentCommand } from '../tests/fixtures/fake-agent-command'
 
 function history(): SessionUpdate[] {
   return Array.from({ length: 100 }, (_, turn): SessionUpdate[] => [
@@ -66,7 +66,7 @@ async function seedLongHistory(launched: Launched): Promise<string> {
     return session.id
   })
   await waitForAgentStart(page, sessionId, TURN)
-  await app.close()
+  await quitCopy(app, dir)
   const state = await readState(dir)
   const session = state.sessions.find(({ id }) => id === sessionId)
   if (!session?.acpSessionId) throw new Error('Missing saved agent session')
@@ -115,7 +115,6 @@ function relaunch(dir: string, env: NodeJS.ProcessEnv = {}): Promise<ElectronApp
   return launchApp({
     MOLY_USER_DATA: join(dir, 'user-data'),
     MOLY_WORKTREE_ROOT: join(dir, 'worktrees'),
-    MOLY_AGENT_COMMAND: fakeAgentCommand(),
     ...env
   })
 }
@@ -166,7 +165,7 @@ test('an existing session replays a long history and is alive within five second
       .toBe(true)
     expect(performance.now() - began).toBeLessThan(5000)
   } finally {
-    if (restarted) await restarted.close()
+    if (restarted) await quitCopy(restarted, launched.dir)
     await close(launched)
   }
 })
@@ -185,7 +184,7 @@ test('a session with a long saved chat shows it at once while its agent is slow 
     await expect(lastAnswer(loaded)).toBeVisible(TURN)
     // The chat is saved once the history load ends, not only on quit, so the held launch shows it.
     await expect.poll(() => savedChats(dir), TURN).toContain('Saved answer 99')
-    await restarted.close()
+    await quitCopy(restarted, dir)
     restarted = undefined
     const state = await readState(dir)
     showBoard(state)
@@ -211,7 +210,7 @@ test('a session with a long saved chat shows it at once while its agent is slow 
     await expect(reconnecting).toBeHidden()
     await expect(lastAnswer(reopened)).toBeVisible()
   } finally {
-    if (restarted) await restarted.close()
+    if (restarted) await quitCopy(restarted, dir)
     await close(launched)
   }
 })

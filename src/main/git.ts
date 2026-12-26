@@ -21,6 +21,7 @@ import { pathList } from '../shared/git-paths'
 import { t, tEnglish } from '../renderer/src/strings/t'
 import { lockGone } from './busy-file'
 import { atPath, hasCode, isPermissionDenied, unlessCode } from './errno'
+import { isSamePath } from './path-check'
 import { stopProcessTree } from './process/stop-tree'
 import { platform } from './platform'
 import { worktreeFolderName } from './worktree-name'
@@ -109,22 +110,29 @@ export function gitFailureReason(error: unknown): string {
   return stderr ? gitErrorReason(stderr) : messageOf(error)
 }
 
-export async function git(cwd: string, args: string[], env: NodeJS.ProcessEnv): Promise<string> {
-  return (await gitBytes(cwd, args, env)).toString()
+export async function git(
+  cwd: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal
+): Promise<string> {
+  return (await gitBytes(cwd, args, env, undefined, signal)).toString()
 }
 
 export async function gitBytes(
   cwd: string,
   args: string[],
   env: NodeJS.ProcessEnv,
-  input?: string | Buffer
+  input?: string | Buffer,
+  signal?: AbortSignal
 ): Promise<Buffer> {
   assertTaskFolder(cwd)
   const run = runFileBytes('git', args, {
     cwd,
     env,
     maxBuffer: MAX_OUTPUT_BYTES,
-    timeout: GIT_TIMEOUT_MS
+    timeout: GIT_TIMEOUT_MS,
+    signal
   })
   let stdinError: Error | undefined
   if (input !== undefined && run.child.stdin) {
@@ -371,6 +379,8 @@ export async function fileAtCommit(
 export interface Worktree {
   worktreePath: string
   branch: string | null
+  // Empty in a bare repository; all zeros before the first commit.
+  head: string
   prunable: boolean
 }
 
@@ -385,6 +395,7 @@ export async function listWorktrees(repoPath: string, env: NodeJS.ProcessEnv): P
       return {
         worktreePath: (fields.find((field) => field.startsWith('worktree ')) ?? '').slice(9),
         branch: branch?.slice('branch refs/heads/'.length) ?? null,
+        head: (fields.find((field) => field.startsWith('HEAD ')) ?? '').slice(5),
         prunable: fields.some((field) => field === 'prunable' || field.startsWith('prunable '))
       }
     })
@@ -448,7 +459,7 @@ export async function validateTaskWorktree(
 ): Promise<void> {
   if (
     (await realpath(worktreePath)) !== worktreePath ||
-    (await findRepoRoot(worktreePath, env)) !== worktreePath ||
+    !isSamePath((await findRepoRoot(worktreePath, env)) ?? '', worktreePath) ||
     (await canonicalRepo(worktreePath, env)) !== (await canonicalRepo(repoPath, env)) ||
     (await currentBranch(worktreePath, env)) !== `refs/heads/${branch}`
   )
@@ -607,7 +618,8 @@ export async function previewTaskBaseRef(
   return (await folderBranch(repoPath, env)) ?? (await repoBaseRef(repoPath, env))
 }
 
-async function taskBaseRef(
+// Where a new task starts: the folder's branch, or its upstream when the folder is only behind it.
+export async function taskBaseRef(
   repoPath: string,
   env: NodeJS.ProcessEnv,
   local: boolean

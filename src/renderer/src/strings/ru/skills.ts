@@ -384,6 +384,8 @@ export const skills: Pick<Translation<'ru'>, KeysOf<'skills'>> = {
     sourceFolder: 'Папка на этом Mac',
     sourceZip: 'Архив',
     choose: 'Выбрать…',
+    chooseFolder: 'Папка…',
+    chooseZip: 'Архив…',
     chooseSource: 'Выберите папку или архив',
     find: 'Найти навыки',
     finding: 'Загрузка… ищем папки с SKILL.md',
@@ -806,7 +808,7 @@ export const skills: Pick<Translation<'ru'>, KeysOf<'skills'>> = {
     fromLibrary: 'Из библиотеки',
     notInLibrary: 'Нет в библиотеке',
     orphanChanged:
-      'Копия {name} в {path} изменилась. Проверьте папку, прежде чем удалять её; Moly Lab её не перезапишет.',
+      'Копия {name} в {path} изменилась. Проверьте папку, прежде чем удалять её; Moly её не перезапишет.',
     state: 'Состояние',
     current: 'Актуальна',
     edited: 'Изменена',
@@ -908,9 +910,9 @@ export const skills: Pick<Translation<'ru'>, KeysOf<'skills'>> = {
     folderLinked: '{path} — ссылка, а не папка навыка',
     folderNotDirectory: '{path} — файл, а не папка навыка',
     indexInvalid:
-      'Индекс навыков {path} повреждён. Исправьте или удалите его; Moly Lab его не перезапишет.',
+      'Индекс навыков {path} повреждён. Исправьте или удалите его; Moly его не перезапишет.',
     indexNotFile:
-      'Индекс навыков {path} — ссылка или папка, а не обычный файл. Переместите или удалите его; Moly Lab его не перезапишет.'
+      'Индекс навыков {path} — ссылка или папка, а не обычный файл. Переместите или удалите его; Moly его не перезапишет.'
   },
   plugins: {
     title: 'Плагины',

@@ -7,6 +7,7 @@ import type { OrchestratorTask } from '../../../src/shared/orchestrator/state'
 import type { Session } from '../../../src/shared/types'
 import { runGit } from '../../fixtures/git'
 import { sessionOf, taskOf } from '../../fixtures/session'
+import { workItem } from '../../fixtures/work-item'
 import {
   built,
   created,
@@ -161,8 +162,10 @@ it("runs the task checks on a session's work handed over as built, through its f
 
 it('closes a handed-over task with no changes without checks', async () => {
   checkTasks()
+  const seen = stepsSeen()
   await work.give('author', 'branch', true)
-  await vi.waitFor(() => expect(task().step).toBe('ready'), GIT_STEP)
+  await vi.waitFor(() => expect(task()).toMatchObject({ step: 'merged', noChange: true }), GIT_STEP)
+  expect(seen).toEqual(['planning', 'building', 'ready', 'merged'])
   expect(built).not.toHaveBeenCalled()
   expect(tests.commands).toEqual([])
 })
@@ -201,8 +204,10 @@ it('closes running handed-over work with no changes without checks once its turn
   author().status = 'running'
   await work.give('author', 'branch', true)
   author().status = 'idle'
+  const seen = stepsSeen()
   await work.onTurnEnd(turn({ sessionId: 'author' }))
-  await vi.waitFor(() => expect(task().step).toBe('ready'), GIT_STEP)
+  await vi.waitFor(() => expect(task()).toMatchObject({ step: 'merged', noChange: true }), GIT_STEP)
+  expect(seen).toEqual(['ready', 'merged'])
   expect(built).not.toHaveBeenCalled()
 })
 
@@ -213,4 +218,18 @@ it('gives a handed-over builder no checks when no flow is set for checking tasks
   expect(takeSkillFlow).toHaveBeenCalledExactlyOnceWith('author', null)
   await vi.waitFor(() => expect(task().step).toBe('ready'), GIT_STEP)
   expect(built).not.toHaveBeenCalled()
+})
+
+it('checks the open item of a builder handed over without checks before its tests', async () => {
+  author().skillFlow = { name: 'Own', skills: ['lint'] }
+  author().work = {
+    chain: 'author',
+    unchecked: [],
+    items: [workItem({ state: 'checking' })]
+  }
+  await authorCommits()
+  await work.give('author', 'branch', true)
+  expect(author().work?.flow).toEqual({ name: 'Own', skills: ['lint'] })
+  expect(built).toHaveBeenCalledOnce()
+  expect(task()).toMatchObject({ step: 'checking', check: { phase: 'checks' } })
 })

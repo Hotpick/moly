@@ -1,4 +1,4 @@
-import { t } from '../../renderer/src/strings/t'
+import { listNames, t } from '../../renderer/src/strings/t'
 import { commandRisk, DELETERS } from '../command-risk'
 import {
   ASK_BEFORE,
@@ -209,21 +209,22 @@ export function parseDiff(diff: string): ChangedFile[] {
     else if (line.startsWith('@@')) inHunk = true
     else if (inHunk) {
       if (line.startsWith('+')) current.added.push(line.slice(1))
-    } else if (line.startsWith('--- a/')) current.path = line.slice('--- a/'.length)
-    else if (line.startsWith('+++ b/')) current.path = line.slice('+++ b/'.length)
+    } else if (/^(?:--- "?a|\+\+\+ "?b)\//.test(line)) current.path = pathOf(line.slice(4))
   }
   return files
 }
 
-// "a/<path> b/<path>" of a file that kept its name; a binary file has no other header naming it.
-function samePath(names: string): string {
-  const half = (names.length - 1) / 2
-  const before = names.slice(0, half)
-  const after = names.slice(half + 1)
-  return before.slice(2) === after.slice(2) ? after.slice(2) : after.replace(/^b\//, '')
+// Git ends a name that has a space with a tab, and quotes one that has a quote or a backslash.
+function pathOf(name: string): string {
+  const written = name.replace(/\t$/, '')
+  const plain = written.startsWith('"') ? written.slice(1, -1).replace(/\\(.)/g, '$1') : written
+  return plain.slice(2)
 }
 
-const LIST = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' })
+// "a/<path> b/<path>" of a file that kept its name; a binary file has no other header naming it.
+function samePath(names: string): string {
+  return pathOf(names.slice((names.length + 1) / 2))
+}
 
 export function stopEvent(
   about: StopAbout,
@@ -249,5 +250,5 @@ function stopText(about: StopAbout, matches: readonly StopMatch[]): string {
       where: more > 0 ? t('orchestrator.stop.more', { shown, count: more }) : shown
     })
   })
-  return t(`orchestrator.stop.${about}`, { what: LIST.format(parts) })
+  return t(`orchestrator.stop.${about}`, { what: listNames(parts) })
 }

@@ -1,18 +1,16 @@
 import type { PermissionOption, SessionUpdate } from '@agentclientprotocol/sdk'
-import { realpath } from 'node:fs/promises'
 import { runFile } from '../process/spawn'
 import { createRequire } from 'node:module'
 import { type AgentKind, type PermissionPolicy } from '../../shared/types'
 import { t } from '../../renderer/src/strings/t'
-import { isOlderVersion } from '../../shared/cli-versions'
 import type { Platform } from '../../shared/platform'
 import { cleanAmbientEnv } from '../env-hygiene'
 import { normaliseEnvNames } from '../env/env-names'
 import { platform } from '../platform'
 import { paths } from '../paths'
 import { cliArgv, type CliCommand } from './cli-command'
-import { updateCommand } from './cli-update'
 import { codexCredentialDeny } from './codex-deny'
+import { compareVersions } from '../../shared/cli-versions'
 import { windowsCredentialPlaces } from '../accounts/windows-credentials'
 import { cliSearchFolders, diskFiles, findCli, type FindCliDeps } from './find-cli'
 import { findGitBash, type GitBash } from '../git-bash'
@@ -96,6 +94,11 @@ const ADAPTERS: Record<AgentKind, Adapter> = {
   },
   grok: { minimumVersion: '1.0.77', start: { via: 'cli', args: ['agent', 'stdio'] } }
 }
+
+export function minimumVersion(kind: AgentKind): string {
+  return ADAPTERS[kind].minimumVersion
+}
+
 const VERSION_TIMEOUT_MS = 10_000
 // `gh auth token --user` arrived in 2.40.0.
 const GH_MINIMUM_VERSION = '2.40.0'
@@ -139,6 +142,7 @@ export function agentCommandOverride(
 export async function adapterCommand(
   kind: AgentKind,
   pathValue: string,
+  nodeRunner: string,
   baseEnv?: NodeJS.ProcessEnv
 ): Promise<AdapterCommand> {
   const env = agentEnv(baseEnv ?? cleanAmbientEnv(await resolveShellEnv()), pathValue)
@@ -146,30 +150,17 @@ export async function adapterCommand(
   const override = agentCommandOverride(process.env['MOLY_AGENT_COMMAND'])
   if (override) return { ...override, env }
 
-  const { minimumVersion, start } = ADAPTERS[kind]
+  const { minimumVersion: minimum, start } = ADAPTERS[kind]
   const cli = await requireCli(kind, pathValue)
-  assertMinimumVersion(kind, await readCliVersion(kind, cli, env), minimumVersion)
+  assertMinimumVersion(kind, await readCliVersion(kind, cli, env), minimum)
   if (start.via === 'cli') {
     const [command, args] = cliArgv(cli, start.args)
     return { command, args, env }
   }
   return {
-    command: process.execPath,
+    command: nodeRunner,
     args: [DROP_RUN_AS_NODE, resolvePackageBin(start.bin)],
     env: { ...env, ELECTRON_RUN_AS_NODE: '1', ...start.executableEnv(cli), ...start.env?.() }
-  }
-}
-
-export function minimumCliVersion(kind: AgentKind): string {
-  return ADAPTERS[kind].minimumVersion
-}
-
-/** What updates the CLI Moly starts for `kind`, with the env its package manager needs. */
-export async function updaterCommand(kind: AgentKind, pathValue: string): Promise<AdapterCommand> {
-  const cli = await requireCli(kind, pathValue)
-  return {
-    ...updateCommand(cli, await realpath(cli.command)),
-    env: agentEnv(cleanAmbientEnv(await resolveShellEnv()), pathValue)
   }
 }
 
@@ -222,7 +213,7 @@ export function agentEnv(
 }
 
 function assertMinimumVersion(bin: string, version: string, minimum: string): void {
-  if (isOlderVersion(version, minimum)) {
+  if (compareVersions(version, minimum) < 0) {
     throw new Error(t('errors.cliTooOld', { bin, minimum }))
   }
 }

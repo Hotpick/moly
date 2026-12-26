@@ -110,6 +110,7 @@ function newService(overrides: Partial<AccountServiceDeps> = {}): AccountService
     // The stubs are node scripts: PATH has to reach node.
     pathValue: async () => pathOf(FIXTURE_BIN, process.env['PATH'] ?? ''),
     isInUse: (accountId) => inUse(accountId),
+    forgetLimitHistory: vi.fn(),
     shellEnv: async () => ({
       PATH: '/shell',
       HTTPS_PROXY: 'https://proxy.test',
@@ -292,6 +293,7 @@ describe('remove', () => {
         name: 'p',
         slug: 'p',
         repoPath: '/repo',
+        secrets: [],
         overrides: { claudeAccountIds: ['c1'], githubAccountId: 'g1' }
       })
     })
@@ -331,6 +333,25 @@ describe('remove', () => {
 
   it('rejects an account it does not know', async () => {
     await expect(newService().remove('claude', 'nope')).rejects.toThrow('Unknown account nope')
+  })
+
+  it('forgets the limit history of a removed account only after the state is saved', async () => {
+    await seedClaude('c1', null)
+    const order: string[] = []
+    vi.spyOn(store, 'flush').mockImplementation(async () => {
+      order.push('saved')
+    })
+    await newService({ forgetLimitHistory: (id) => order.push(`forgot ${id}`) }).remove(
+      'claude',
+      'c1'
+    )
+    expect(order).toEqual(['saved', 'forgot c1'])
+  })
+
+  it('keeps the limit history when the account is unknown', async () => {
+    const forgetLimitHistory = vi.fn()
+    await expect(newService({ forgetLimitHistory }).remove('claude', 'nope')).rejects.toThrow()
+    expect(forgetLimitHistory).not.toHaveBeenCalled()
   })
 
   it('logs only unowned account folder paths at startup and preserves them', async () => {
@@ -1383,6 +1404,62 @@ describe('hidden sign-in', () => {
     })
     expect(store.get().aiAccounts).toHaveLength(1)
   })
+  describe('with a login the gh on this computer already has', () => {
+    let ghFolder: string
+    let service: AccountService
+    beforeEach(async () => {
+      ghFolder = join(sandbox, 'gh')
+      await mkdir(ghFolder)
+      const entry = (login: string, extra: object = {}): object => ({
+        login,
+        state: 'success',
+        scopes: 'gist, repo, workflow',
+        ...extra
+      })
+      await writeFile(
+        join(ghFolder, '.stub-hosts.json'),
+        JSON.stringify({
+          hosts: {
+            'github.com': [
+              entry('Octo'),
+              entry('cat'),
+              entry('old', { state: 'error' }),
+              entry('expiring', { refreshable: true }),
+              entry('narrow', { scopes: 'gist, repo' })
+            ]
+          }
+        })
+      )
+      service = newService({ shellEnv: async () => ({ GH_CONFIG_DIR: ghFolder }) })
+    })
+    it('offers the working logins Moly does not have', async () => {
+      await seedGithub('g0', 'octo')
+      expect(await service.availableGhLogins()).toEqual(['cat'])
+    })
+    it('hands its token to the sign-in and keeps it out of a failure', async () => {
+      await writeFile(join(ghFolder, '.stub-token'), 'gh-secret')
+      await service.startLogin('github', { ghLogin: 'cat' })
+      expect(launch.mock.calls[0][4]).toBe('gh-secret')
+      page.resolve(null)
+      const tails = { stdout: '', stderr: 'bad token gh-secret\n' }
+      exit.resolve({ code: 1, signal: null, tails })
+      expect(await finished.promise).toMatchObject({ status: 'failed', detail: 'bad token …' })
+    })
+    it.each(['expiring', 'narrow'])('starts nothing for the %s login', async (ghLogin) => {
+      await writeFile(join(ghFolder, '.stub-token'), 'gh-secret')
+      await expect(service.startLogin('github', { ghLogin })).rejects.toThrow(
+        t('errors.ghLoginUnusable', { login: ghLogin })
+      )
+      expect(launch).not.toHaveBeenCalled()
+    })
+    it('starts nothing when gh has lost the token', async () => {
+      await expect(service.startLogin('github', { ghLogin: 'cat' })).rejects.toThrow(
+        t('errors.ghLoginUnusable', { login: 'cat' })
+      )
+      expect(launch).not.toHaveBeenCalled()
+      expect(await exists(join(accountsRoot, 'github'))).toBe(false)
+    })
+  })
   it('refuses a duplicate GitHub login and removes its new folder', async () => {
     await seedGithub('g0', 'octo')
     const service = newService()
@@ -1528,6 +1605,7 @@ describe('grok accounts', () => {
         name: 'p',
         slug: 'p',
         repoPath: '/repo',
+        secrets: [],
         overrides: { grokAccountId: 'g2' }
       })
     })

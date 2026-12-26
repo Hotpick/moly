@@ -9,11 +9,11 @@ import {
   launch,
   launchApp,
   openSpace,
+  quitCopy,
   seedStartAccount,
   TURN,
   waitForAgentStart
 } from './launch'
-import { fakeAgentCommand } from '../tests/fixtures/fake-agent-command'
 import { trashFolder } from './host'
 import { hostPlatform } from '../tests/test-home'
 
@@ -94,7 +94,6 @@ async function aged(path: string, days: number): Promise<void> {
 }
 
 test('Free up moves old chats and rewind points to the Trash, deletes only the listed packages, and the next prompt there asks for an install', async () => {
-  test.setTimeout(120_000)
   const launched = await launch(async (dir) => {
     await seedStartAccount(dir)
     return { MOLY_HOME: join(dir, 'moly') }
@@ -105,7 +104,6 @@ test('Free up moves old chats and rewind points to the Trash, deletes only the l
   const env = {
     MOLY_USER_DATA: join(dir, 'user-data'),
     MOLY_WORKTREE_ROOT: join(dir, 'worktrees'),
-    MOLY_AGENT_COMMAND: fakeAgentCommand(),
     MOLY_REAL_HOME: home,
     MOLY_HOME: join(dir, 'moly'),
     MOLY_ACCOUNTS_ROOT: join(home, 'molylab', 'accounts'),
@@ -130,7 +128,7 @@ test('Free up moves old chats and rewind points to the Trash, deletes only the l
       return { taskId: task.id, sessionId: session.id }
     })
     await waitForAgentStart(page, sessionId, TURN)
-    await app.close()
+    await quitCopy(app, dir)
 
     const statePath = join(dir, 'user-data', 'state.json')
     const state: AppState = JSON.parse(await readFile(statePath, 'utf8'))
@@ -231,7 +229,7 @@ test('Free up moves old chats and rewind points to the Trash, deletes only the l
       TURN
     )
   } finally {
-    if (restarted) await restarted.close()
+    if (restarted) await quitCopy(restarted, dir)
     await close(launched)
   }
 })

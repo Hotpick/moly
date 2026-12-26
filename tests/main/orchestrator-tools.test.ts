@@ -108,6 +108,7 @@ beforeEach(async () => {
         name: 'Repo',
         slug: 'repo',
         repoPath: repo,
+        secrets: [],
         overrides: {}
       }
     ]
@@ -173,6 +174,7 @@ beforeEach(async () => {
         throw new Error('not used')
       },
       taskBusy: () => false,
+      endedTurnsClosed: async () => {},
       notice: () => {},
       resumeQuitWork: async () => {
         throw new Error('not used')
@@ -193,6 +195,7 @@ beforeEach(async () => {
     runTests: async () => ({ passed: true, code: 0, output: '' }),
     runFullRun: runBatch,
     report: (message) => reported.push(message),
+    log: () => {},
     dropLimitWait: () => {},
     skillFlows: async () => [],
     checks: {
@@ -431,7 +434,12 @@ describe('orchestrator tools', () => {
     const taskId = await goal('Add hello')
     dispatch({ type: 'task-step-reached', at, taskId, step: 'ready' })
     const log = engine().log.length
-    const state = { title: 'Add hello', state: t('orchestrator.agent.state.ready') }
+    const state = {
+      title: 'Add hello',
+      state: t('orchestrator.agent.state.ready', {
+        reason: t('orchestrator.agent.authorWaits.mergeOff')
+      })
+    }
     expect(await call('resume_task', { task: taskId })).toEqual({
       error: t('orchestrator.agent.refused.resume', state)
     })

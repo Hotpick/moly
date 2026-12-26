@@ -21,7 +21,7 @@ import { ensureStrictHome, validateStrictLink } from '../../src/main/strict/stri
 import { strictAmbientEnv, strictDenyRules } from '../../src/main/strict/strict-env'
 import { probeStrictHome } from '../../src/main/strict/strict-probe'
 import { t } from '../../src/renderer/src/strings/t'
-import { SHELL_TEST_TIMEOUT_MS } from '../fixtures/timeouts'
+import { SHELL_TEST_TIMEOUT_MS } from '../fixtures/timeouts.mts'
 import { onMac } from '../fixtures/platform'
 
 const run = promisify(execFile)
@@ -164,6 +164,19 @@ describe.runIf(onMac)('ensureStrictHome', () => {
     expect(readFileSync(join(home, '.nvm', 'bin', 'tool'), 'utf8')).toBe('tool')
   })
 
+  it.each([
+    { name: 'a link to itself', links: { loop: 'loop' } },
+    { name: 'two links to each other', links: { one: 'two', two: 'one' } }
+  ])('links a tool folder that holds $name', async ({ links }) => {
+    put('.nvm/bin/tool', 'tool', 0o755)
+    for (const [name, target] of Object.entries(links)) {
+      symlinkSync(target, join(real, '.nvm', name))
+    }
+    const result = await ensure(['.nvm'])
+    expect(result.linked).toEqual(['.nvm'])
+    expect(readlinkSync(join(home, '.nvm'))).toBe(join(real, '.nvm'))
+  })
+
   it('fails with a clear message when a tool folder cannot be read', async () => {
     put('.nvm/locked/file')
     chmodSync(join(real, '.nvm', 'locked'), 0o000)
@@ -302,7 +315,7 @@ describe.runIf(onMac)('probeStrictHome', () => {
   const probe = (
     input: Partial<Parameters<typeof probeStrictHome>[0]>
   ): ReturnType<typeof probeStrictHome> => {
-    const normalEnv = { PATH: `${real}/.deno/bin:/usr/bin:/bin`, HOME: real }
+    const normalEnv = { PATH: `${real}/.home-tool/bin:/usr/bin:/bin`, HOME: real }
     return probeStrictHome({
       home,
       realHome: real,
@@ -315,10 +328,10 @@ describe.runIf(onMac)('probeStrictHome', () => {
   }
 
   it('RF3: reports a tool found normally but not in the strict home', async () => {
-    put('.deno/bin/deno', '#!/bin/sh\n', 0o755)
+    put('.home-tool/bin/home-only-tool', '#!/bin/sh\n', 0o755)
     await ensure([])
-    const result = await probe({ bins: ['deno', 'sh'] })
-    expect(result.missingTools).toEqual([{ bin: 'deno', hint: '.deno' }])
+    const result = await probe({ bins: ['home-only-tool', 'sh'] })
+    expect(result.missingTools).toEqual([{ bin: 'home-only-tool', hint: '.home-tool' }])
   })
 
   it('notes a CLAUDE.md @~/ import', async () => {

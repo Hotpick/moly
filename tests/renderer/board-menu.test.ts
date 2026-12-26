@@ -13,6 +13,7 @@ import {
   menuCounts,
   nowBadge,
   openBoardPage,
+  picksOnBoard,
   withPullCounts,
   BOARD_HOME
 } from '../../src/renderer/src/board-menu'
@@ -51,7 +52,15 @@ function lane(
 }
 
 function waitingRow(sessionId: string, space: SpaceTagData): BoardModel['needsYou'][number] {
-  return { kind: 'question', space, sessionId, requestId: null, title: 'Question', since: '' }
+  return {
+    kind: 'question',
+    space,
+    sessionId,
+    requestId: null,
+    questionRef: 'wait',
+    title: 'Question',
+    since: ''
+  }
 }
 
 const NO_LED: BoardModel['led'] = { needs: [], groups: [], asking: new Set() }
@@ -59,6 +68,7 @@ const NO_LED: BoardModel['led'] = { needs: [], groups: [], asking: new Set() }
 function busyModel(): BoardModel {
   return {
     led: NO_LED,
+    comparisons: [],
     lanes: [
       lane('asking', work, [card('asking', work, { status: 'running', needsYou: true })]),
       lane('stopped', home, [card('stopped', home, { status: 'error' })]),
@@ -80,6 +90,7 @@ function busyModel(): BoardModel {
         space: home,
         sessionId: 'stopped',
         requestId: null,
+        questionRef: null,
         title: 'stopped',
         since: ''
       }
@@ -93,12 +104,16 @@ it('the Now badge counts what waits in every space whatever the filter, else the
   expect(nowBadge(menuCounts(model, home.id))).toEqual({ kind: 'waiting', count: 2 })
   const calm = { ...model, needsYou: [] }
   expect(nowBadge(menuCounts(calm, work.id))).toEqual({ kind: 'running', count: 3 })
-  expect(nowBadge(menuCounts({ lanes: [], needsYou: [], led: NO_LED }, null))).toBeNull()
+  expect(
+    nowBadge(menuCounts({ lanes: [], needsYou: [], comparisons: [], led: NO_LED }, null))
+  ).toBeNull()
 })
 
 it('counts what waits per space for the filter rows', () => {
   expect(menuCounts(busyModel(), null).waitingBySpace).toEqual({ work: 1, home: 1 })
-  expect(menuCounts({ lanes: [], needsYou: [], led: NO_LED }, null).waitingBySpace).toEqual({})
+  expect(
+    menuCounts({ lanes: [], needsYou: [], comparisons: [], led: NO_LED }, null).waitingBySpace
+  ).toEqual({})
 })
 
 it('Running groups working sessions by worktree; a paused session stays but is not counted', () => {
@@ -130,6 +145,7 @@ it('Idle lists worktrees with no agent working: not reviewed yet, then finished'
 it('a worktree with no live session is finished and a waiting one is never idle', () => {
   const model: BoardModel = {
     led: NO_LED,
+    comparisons: [],
     lanes: [lane('empty', work, []), lane('asking', work, [card('asking', work)])],
     needsYou: [waitingRow('asking', work)]
   }
@@ -184,10 +200,20 @@ it('counts pull requests that wait on the author with what waits, per space too'
   expect(counts.waitingBySpace).toEqual({ work: 1, home: 3 })
   expect(
     nowBadge(
-      withPullCounts(menuCounts({ lanes: [], needsYou: [], led: NO_LED }, null), [{ space: work }])
+      withPullCounts(menuCounts({ lanes: [], needsYou: [], comparisons: [], led: NO_LED }, null), [
+        { space: work }
+      ])
     )
   ).toEqual({
     kind: 'waiting',
     count: 1
   })
+})
+
+it('keeps only the picks the Now page shows, waiting or running', () => {
+  const content = boardContent(busyModel(), null)
+  expect(picksOnBoard(content, ['seen', 'asking', 'builder', 'gone'])).toEqual([
+    'asking',
+    'builder'
+  ])
 })

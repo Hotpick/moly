@@ -21,6 +21,7 @@ async function seedProjects(dir: string): Promise<void> {
       name: folder,
       slug: folder,
       repoPath: realpathSync(join(dir, folder)),
+      secrets: [],
       overrides: {}
     })
   }
@@ -112,7 +113,9 @@ test('every project has an Orchestrator row, and a worktree handed over moves un
 
     await handOver('Report', t('orchestrator.handOver.built'))
     await expect(
-      sidebar.locator('span', { hasText: new RegExp(`^${t('orchestrator.word.ready')}$`) })
+      sidebar.locator('.side-row', {
+        has: page.locator('span', { hasText: new RegExp(`^${t('orchestrator.word.ready')}$`) })
+      })
     ).toHaveCount(2)
     await expect(
       sidebar.getByRole('img', { name: t('orchestrator.row.needsYou.many', { count: 2 }) })

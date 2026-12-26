@@ -1,5 +1,6 @@
 import { t } from '../renderer/src/strings/t'
 import { isAccountFrozen } from './account-freeze'
+import type { ModelFamily } from './model-family'
 import { resolveIdentity } from './overrides'
 import {
   accountIdsFor,
@@ -24,10 +25,12 @@ export function liveUsedPct(
 
 export function remainingPct(
   snapshot: LimitSnapshot | null | undefined,
-  now: number
+  now: number,
+  family: ModelFamily | null = null
 ): number | null {
   if (!snapshot) return null
-  const windows = [snapshot.fiveHour, snapshot.weekly]
+  const familyWindow = family && snapshot.weeklyModels?.find((w) => w.family === family)
+  const windows = [snapshot.fiveHour, snapshot.weekly, familyWindow]
     .map((window) => liveUsedPct(window, now))
     .filter((percent) => percent !== undefined)
   return windows.length ? 100 - Math.max(...windows) : null
@@ -68,6 +71,31 @@ export function bestAccount(
     (best, id) => (accountScore(limits, id, now) > accountScore(limits, best, now) ? id : best),
     ids[0]
   )
+}
+
+export function accountName(state: AppState, accountId: string | null): string {
+  return state.aiAccounts.find(({ id }) => id === accountId)?.label ?? t('accounts.defaultLogin')
+}
+
+export function chooseAccount(
+  ids: string[],
+  limits: LimitSnapshot[],
+  now: number,
+  thresholdPct: number
+): string | undefined {
+  if (!ids.length) return undefined
+  const resets = ids
+    .filter((id) => accountScore(limits, id, now) > thresholdPct)
+    .map((id) => ({
+      id,
+      at: weeklyResetAt(
+        limits.find((one) => one.accountId === id),
+        now
+      )
+    }))
+    .filter((one): one is { id: string; at: number } => one.at !== null)
+    .sort((a, b) => a.at - b.at)
+  return resets[0]?.id ?? bestAccount(ids, limits, now)
 }
 
 export type AccountOption = Pick<AiAccount, 'id' | 'vendor' | 'label'>
@@ -132,6 +160,14 @@ export interface AccountUsage {
   frozen(id: string): boolean
 }
 
+export function isFreeAccount(id: string, usage: AccountUsage): boolean {
+  return (
+    (usage.exhaustedUntil?.(id) ?? null) === null &&
+    !usage.frozen(id) &&
+    (usage.remaining(id) ?? Infinity) > 0
+  )
+}
+
 // Whether the agent is offered in the space and has an account that is not at a limit or frozen.
 export function hasFreeAccount(
   state: AppState,
@@ -141,12 +177,7 @@ export function hasFreeAccount(
 ): boolean {
   return (
     offeredInSpace(state, projectId, agent) &&
-    startAccounts(state, projectId, agent).some(
-      ({ id }) =>
-        (usage.exhaustedUntil?.(id) ?? null) === null &&
-        !usage.frozen(id) &&
-        (usage.remaining(id) ?? Infinity) > 0
-    )
+    startAccounts(state, projectId, agent).some(({ id }) => isFreeAccount(id, usage))
   )
 }
 

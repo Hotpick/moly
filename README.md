@@ -9,12 +9,13 @@ Describe your goal in plain words. Moly’s **orchestrator** breaks it into task
 Once you approve it, coding agents work in parallel. They ask for your input only when the decision
 is yours.
 
-[**Build from source**](BUILDING.md) or send this to your coding agent:
+[**Download Moly for Mac or Windows**](https://github.com/molylab/moly/releases/latest)
 
-`Build and install Moly from https://github.com/molylab/molylab`
+You need a Mac with Apple silicon and macOS 13 or later, or a Windows PC (x64).
 
-Downloads for Mac and Windows are coming with the Moly Lab website. For now, you need a Mac to build
-either version.
+Prefer to build it yourself? See [Build from source](BUILDING.md), or send this to your coding agent:
+
+`Build and install Moly from https://github.com/molylab/moly`
 
 ![Moly turns a request for a notes app into a plan of five tasks. After approval, Claude and Codex agents build four of them at once.](.github/readme/orchestrator.gif)
 
@@ -61,8 +62,9 @@ updates, build review presets from them and back the library up with Git.
 
 ## Account pooling
 
-Connect several Claude and ChatGPT (Codex) accounts, and Moly treats them as one pool. It shows the usage and limits of each account, and when one reaches its limit, Moly moves
-the work to the next account, so your agents keep going.
+Connect several Claude and ChatGPT (Codex) accounts, and Moly treats them as one pool. You can see
+each account’s usage and limits. When one account reaches its limit, Moly moves the work to the next
+account so your agents can keep going.
 
 <img src=".github/readme/limits.png" width="560" alt="The limits panel: how much of its 5-hour window each account in the pool has used.">
 
@@ -81,6 +83,6 @@ switch between them. I couldn’t find that, so I started building Moly right aw
 
 ---
 
-Moly Lab is licensed under [Apache-2.0](LICENSE).
+Moly is licensed under [Apache-2.0](LICENSE).
 
 Made by [Pavlo Kharmanskyi](https://github.com/kharmanskyi).

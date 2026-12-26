@@ -27,6 +27,7 @@ function launchForWindows(): Promise<Launched> {
       name: 'notes-app',
       slug: 'notes-app',
       repoPath: realpathSync(join(dir, 'notes-app')),
+      secrets: [],
       overrides: {}
     })
     await seedStartAccount(dir, state)
@@ -90,6 +91,7 @@ test('the title bar leaves the caption buttons room and its menu reaches the app
       t('quit.restart'),
       t('menu.quit')
     ])
+    await expect(rows.last()).toBeInViewport({ ratio: 1 })
     await capture(page, info, 'menu-open')
     await page.keyboard.press('Escape')
     await expect(rows).toHaveCount(0)

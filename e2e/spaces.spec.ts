@@ -1,4 +1,4 @@
-import { addProjectOnFirstRun, launch, close } from './launch'
+import { addProjectOnFirstRun, launch, close, TURN } from './launch'
 import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { defaultState } from '../src/main/store'
@@ -91,8 +91,8 @@ test('spaces: second space, project move, identity reaches the session', async (
       'background-color',
       'rgba(0, 0, 0, 0)'
     )
-    await expect(petMark.locator('[data-space-icon="paw"] svg')).toHaveCSS('stroke-width', '2.2px')
-    await expect(petMark.locator('[data-space-icon="paw"] svg')).toHaveCSS('width', '22px')
+    await expect(petMark.locator('[data-space-icon="paw"] svg')).toHaveCSS('stroke-width', '1.8px')
+    await expect(petMark.locator('[data-space-icon="paw"] svg')).toHaveCSS('width', '18px')
     expect(await petSpace()).toMatchObject({ icon: 'paw', color: 8 })
     await petMark.dragTo(defaultMark, { targetPosition: { x: 10, y: 2 } })
     await expect
@@ -107,7 +107,7 @@ test('spaces: second space, project move, identity reaches the session', async (
       )
       .toEqual(['Pet', 'Default'])
     await defaultMark.click()
-    await rail.getByRole('button', { name: t('sidebar.expand') }).click()
+    await page.getByRole('button', { name: t('sidebar.expand') }).click()
     const defaultRow = sidebar.getByRole('button', { name: 'Default', exact: true })
     const petRow = sidebar.getByRole('button', { name: 'Pet', exact: true })
     await sidebar
@@ -270,6 +270,7 @@ test('strict own space: shared account refused, fresh account accepted', async (
       name: 'notes-app',
       slug: 'notes-app',
       repoPath: join(dir, 'notes-app'),
+      secrets: [],
       overrides: {}
     })
     await writeFile(join(dir, 'user-data', 'state.json'), JSON.stringify(state))
@@ -387,6 +388,18 @@ test('consolidated board: Allow across spaces', async () => {
     await expect(strip).toContainText('Pet task')
     await strip.getByRole('button', { name: /^Allow/ }).click()
     await expect(strip.getByRole('article')).toHaveCount(0)
+    // The e2e window is never active, so only opening the chat after its turn ended marks it seen.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(
+            async (id) =>
+              (await window.moly.getState()).sessions.find((session) => session.id === id)?.unread,
+            ids.sessionId
+          ),
+        TURN
+      )
+      .toBe(true)
     await sidebar.getByRole('button', { name: 'Pet', exact: true }).click()
     await expect(
       page.getByRole('region', { name: t('chat.transcript') }).getByText('allow', { exact: true })
@@ -524,7 +537,7 @@ test('name, permissions, account chips, MCP switches and commits save as they ch
         knob: getComputedStyle(toggle, '::after').backgroundColor,
         control: getComputedStyle(document.body).getPropertyValue('--control').trim()
       }))
-    ).toEqual({ knob: 'rgb(255, 255, 255)', control: '#262626' })
+    ).toEqual({ knob: 'rgb(255, 255, 255)', control: '#25283b' })
     await docs.click()
     await expect(docs).toHaveAttribute('aria-checked', 'true')
     await expect.poll(async () => (await space()).mcpServerIds).toEqual(['docs'])

@@ -95,6 +95,7 @@ it('lists the App pages, every space and every project, with the shared row at t
     t('settings.general'),
     t('settings.accounts'),
     t('settings.agents'),
+    t('compare.settings.title'),
     t('mcp.title'),
     t('apps.title'),
     t('settings.notifications'),
@@ -104,15 +105,15 @@ it('lists the App pages, every space and every project, with the shared row at t
     'Work',
     t('settings.projects'),
     'repo',
+    t('sidebar.work'),
     t('config.title'),
-    expect.stringContaining('Limits'),
     t('settings.title'),
+    expect.stringContaining('Limits'),
     t('settings.aboutVersion', { version: '0.9.42' })
   ])
   expect(document.querySelector(`nav[aria-label="${t('sidebar.label')}"]`)).toBeNull()
   expect(current(nav)).toEqual([t('settings.general')])
   expect(button(nav, t('settings.title')).classList.contains('is-selected')).toBe(true)
-  expect(nav.textContent).toContain('v0.9.42')
 })
 
 it('opens a space or project page from its row, even with one space', async () => {
@@ -147,12 +148,11 @@ it('opens About from the version, with the build, the CLI check and the changelo
     }
   })
   const container = await openApp()
-  const nav = sidebar(container)
-  await click(button(nav, t('settings.aboutVersion', { version: '0.9.42' })))
+  await click(button(container, t('settings.aboutVersion', { version: '0.9.42' })))
   expect(useMoly.getState().settingsView).toBe('about')
   await flush()
   const main = get(container, 'main')
-  expect(main.textContent).toContain('Moly Lab 0.9.42 · built')
+  expect(main.textContent).toContain('Moly 0.9.42 · built')
   await click(button(main, t('selfcheck.run')))
   expect(runSelfCheck).toHaveBeenCalledOnce()
   await click(button(main, t('settings.openChangelog')))
@@ -161,7 +161,9 @@ it('opens About from the version, with the build, the CLI check and the changelo
     settingsHistory: [{ settingsView: 'about' }]
   })
   expect(
-    button(nav, t('settings.aboutVersion', { version: '0.9.42' })).getAttribute('aria-current')
+    button(container, t('settings.aboutVersion', { version: '0.9.42' })).getAttribute(
+      'aria-current'
+    )
   ).toBe('page')
 })
 
@@ -250,26 +252,9 @@ it('closes from ← Settings, and the collapsed rail never stands in for the Set
   expect(container.querySelector(`nav[aria-label="${t('sidebar.rail')}"]`)).not.toBeNull()
 })
 
-it('shows the same bottom row with the version in the main sidebar', async () => {
+it('goes back to work from the bottom row', async () => {
+  openSettings('about')
   const container = await openApp()
-  const nav = get(container, `nav[aria-label="${t('sidebar.label')}"]`)
-  await click(button(nav, t('settings.aboutVersion', { version: '0.9.42' })))
-  expect(useMoly.getState().settingsView).toBe('about')
-})
-
-it('sends a failed CLI check from its banner to About', async () => {
-  const { CliUpdateBanner } = await import('../../src/renderer/src/components/CliUpdateBanner')
-  apply({
-    type: 'cli-check',
-    check: {
-      current: { claude: '2.2.0', codex: '0.62', grok: null },
-      readErrors: NO_READ_ERRORS,
-      verified: { claude: '2.1.4', codex: '0.62' },
-      state: 'unverified',
-      results: [{ id: 'limit-event', ok: false, detail: 'no event' }]
-    }
-  })
-  const { container } = render(createElement(CliUpdateBanner, { state: sidebarState() }))
-  await click(button(container, t('cliBanner.failed')))
-  expect(useMoly.getState().settingsView).toBe('about')
+  await click(button(sidebar(container), t('sidebar.work')))
+  expect(useMoly.getState().settingsView).toBeNull()
 })

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { stubAnimationFrames, runFrame } from '../fixtures/animation-frames'
 import { sessionOf, taskOf } from '../fixtures/session'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,6 +24,7 @@ import {
   holdChips,
   pruneDraft,
   pasteHeldChips,
+  pasteDraftText,
   removePinImage,
   sendPins,
   setPinNote,
@@ -35,6 +37,7 @@ import {
   removeSession,
   loadPreviews,
   loadState,
+  openOrchestrator,
   openOrchestratorTask,
   type StatusSource,
   dismissAccountLogin,
@@ -257,7 +260,7 @@ it('deleting the open worktree opens the session viewed before it in its space',
   state.settings.openedSessions = ['worktree', 'orchestrator']
   useMoly.setState({ state, selectedSessionId: 'worktree' })
   const { openSession } = stubDeletion([removeSessions(state, 'worktree')])
-  await deleteTarget({ kind: 'task', id: 'worktree' })
+  await deleteTarget({ kind: 'task', id: 'worktree' }, 'seen')
   expect(useMoly.getState().selectedSessionId).toBe('orchestrator')
   expect(openSession).toHaveBeenCalledWith('orchestrator')
 })
@@ -266,7 +269,7 @@ it('deleting a worktree that is not open keeps the open session', async () => {
   const state = spaceWithWorktrees()
   useMoly.setState({ state, selectedSessionId: 'worktree' })
   const { openSession } = stubDeletion([removeSessions(state, 'recent')])
-  await deleteTarget({ kind: 'task', id: 'recent' })
+  await deleteTarget({ kind: 'task', id: 'recent' }, 'seen')
   expect(useMoly.getState().selectedSessionId).toBe('worktree')
   expect(openSession).not.toHaveBeenCalled()
 })
@@ -275,7 +278,7 @@ it("deleting the open worktree with nothing viewed before opens the space's live
   const state = spaceWithWorktrees()
   useMoly.setState({ state, selectedSessionId: 'worktree' })
   stubDeletion([removeSessions(state, 'worktree')])
-  await deleteTarget({ kind: 'task', id: 'worktree' })
+  await deleteTarget({ kind: 'task', id: 'worktree' }, 'seen')
   expect(useMoly.getState().selectedSessionId).toBe('recent')
 })
 
@@ -289,7 +292,7 @@ it('deleting a project task by task opens no sibling on the way and ends on the 
     removeSessions(state, 'worktree', 'recent'),
     { ...removeSessions(state, 'worktree', 'recent', 'orchestrator'), projects: [] }
   ])
-  await deleteTarget({ kind: 'project', id: state.projects[0].id })
+  await deleteTarget({ kind: 'project', id: state.projects[0].id }, 'seen')
   expect(openSession).not.toHaveBeenCalled()
   expect(useMoly.getState()).toMatchObject({
     selectedSessionId: null,
@@ -377,10 +380,23 @@ it('a prompt that fails to send returns to its composer ahead of anything typed 
   expect(useMoly.getState().drafts).toEqual({ A: 'keep this\nand this' })
 })
 
-it('a prompt typed over an open permission denies it first and warns once it is sent', async () => {
-  const respondPermission = vi.fn(async () => {})
-  const sendPrompt = vi.fn(async () => ({ warning: 'another-agent-active' as const }))
-  vi.stubGlobal('window', { moly: { respondPermission, sendPrompt } })
+const askedRun: PermissionRequest = {
+  type: 'permission-request',
+  askedAt: '2026-01-01T00:00:00.000Z',
+  toolKind: null,
+  acpSessionId: 'root',
+  sessionId: 'A',
+  requestId: 'r',
+  title: 'Run',
+  options: [
+    { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+    { optionId: 'no', name: 'Deny', kind: 'reject_once' }
+  ]
+}
+
+it('a prompt typed over an open permission denies it with that reason and warns once it is sent', async () => {
+  const denyWithReason = vi.fn(async () => ({ warning: 'another-agent-active' as const }))
+  vi.stubGlobal('window', { moly: { denyWithReason } })
   const state = defaultState()
   state.sessions.push(
     sessionOf('A', { taskId: 'task' }),
@@ -388,23 +404,19 @@ it('a prompt typed over an open permission denies it first and warns once it is 
   )
   useMoly.setState({ state })
 
-  await submitPrompt('A', 'why', {
-    type: 'permission-request',
-    askedAt: '2026-01-01T00:00:00.000Z',
-    toolKind: null,
-    acpSessionId: 'root',
-    sessionId: 'A',
-    requestId: 'r',
-    title: 'Run',
-    options: [
-      { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
-      { optionId: 'no', name: 'Deny', kind: 'reject_once' }
-    ]
-  })
+  await submitPrompt('A', 'why', askedRun)
 
-  expect(respondPermission).toHaveBeenCalledWith('r', 'no')
-  expect(sendPrompt).toHaveBeenCalledWith('A', 'why', [])
+  expect(denyWithReason).toHaveBeenCalledWith('A', 'r', 'why', [])
   expect(useMoly.getState().warned).toEqual(['A'])
+  expect(useMoly.getState().drafts).toEqual({})
+})
+
+it('a deny reason that could not be steered shows the message and stays out of the draft', async () => {
+  vi.stubGlobal('window', {
+    moly: { denyWithReason: vi.fn(async () => ({ steerError: 'Could not steer' })) }
+  })
+  await submitPrompt('A', 'why', askedRun)
+  expect(useMoly.getState().actionErrors.A).toBe('Could not steer')
   expect(useMoly.getState().drafts).toEqual({})
 })
 
@@ -442,19 +454,6 @@ it('session action errors survive automatic dispatch until a user turn or dismis
   expect(useMoly.getState().actionErrors.A).toBe('Another failure')
   dismissActionError('A')
   expect(useMoly.getState().actionErrors.A).toBeUndefined()
-})
-
-it('clearing the error a session stopped with clears its action error only when it says the same', () => {
-  const outdated = t('errors.cliTooOld', { bin: 'codex', minimum: '0.165.0' })
-  for (const sessionId of ['A', 'B'])
-    apply({ type: 'session-status', sessionId, status: 'error', error: outdated })
-  useMoly.setState({ actionErrors: { A: outdated, B: 'Action failed' } })
-  apply({ type: 'session-status', sessionId: 'A', status: 'error', error: outdated })
-  expect(useMoly.getState().actionErrors.A).toBe(outdated)
-  for (const sessionId of ['A', 'B'])
-    apply({ type: 'session-status', sessionId, status: 'idle', error: null })
-  expect(useMoly.getState().errors).toEqual({})
-  expect(useMoly.getState().actionErrors).toEqual({ B: 'Action failed' })
 })
 
 it('account health is keyed by account id and the latest sign-in stays until dismissed', () => {
@@ -553,7 +552,7 @@ it('replay replaces the renderer transcript once without incremental items', () 
     events.push(delivered)
     apply(delivered)
   })
-  transcript.openTurn([{ type: 'text', text: 'hi' }])
+  transcript.openTurn(randomUUID(), [{ type: 'text', text: 'hi' }])
   transcript.apply({
     sessionUpdate: 'agent_message_chunk',
     content: { type: 'text', text: 'reply' }
@@ -650,6 +649,11 @@ it('the initial getState reply cannot overwrite a newer state event', async () =
         quickReplies: {}
       }),
       getCliCheck: async () => null,
+      getCliUpdates: async () => ({
+        updates: defaultState().cliUpdates,
+        running: [],
+        updating: []
+      }),
       getPreviews: async () => [],
       getTestProgress: async () => NO_TEST_PROGRESS,
       getState: () => initial.promise
@@ -680,6 +684,11 @@ it('a late session snapshot restores permissions without reviving resolved reque
       getTestProgress: async () => NO_TEST_PROGRESS,
       getState: async () => state,
       getCliCheck: async () => null,
+      getCliUpdates: async () => ({
+        updates: defaultState().cliUpdates,
+        running: [],
+        updating: []
+      }),
       getLimits: async () => [],
       getPendingAttention: () => snapshot.promise
     }
@@ -747,6 +756,11 @@ it('a failed CLI version read stays beside the self-check notice after another s
         quickReplies: {}
       }),
       getCliCheck: () => read.promise,
+      getCliUpdates: async () => ({
+        updates: defaultState().cliUpdates,
+        running: [],
+        updating: []
+      }),
       rememberSelection: async () => {},
       openSession: async () => {},
       getOptions: async () => []
@@ -971,7 +985,8 @@ it('retries a failed first state load without reconnecting subscriptions', async
         quickReplies: {}
       }),
       getTheme: async () => 'dark',
-      getCliCheck: async () => null
+      getCliCheck: async () => null,
+      getCliUpdates: async () => ({ updates: defaultState().cliUpdates, running: [], updating: [] })
     }
   })
   connectStore()
@@ -1120,7 +1135,8 @@ it('late attention snapshots cannot restore a forgotten session', async () => {
       getLimits: async () => [],
       getPendingAttention: () => attention.promise,
       getTheme: async () => 'dark',
-      getCliCheck: async () => null
+      getCliCheck: async () => null,
+      getCliUpdates: async () => ({ updates: defaultState().cliUpdates, running: [], updating: [] })
     }
   })
   connectStore()
@@ -1261,6 +1277,11 @@ it('does not let an initial usage fetch replace newer limit events', async () =>
       },
       getTheme: async () => 'dark',
       getCliCheck: async () => null,
+      getCliUpdates: async () => ({
+        updates: defaultState().cliUpdates,
+        running: [],
+        updating: []
+      }),
       getPreviews: async () => [],
       getTestProgress: async () => NO_TEST_PROGRESS,
       getState: async () => defaultState(),
@@ -1469,6 +1490,19 @@ it('a chip cut and pasted elsewhere brings its image along', async () => {
   expect(useMoly.getState().drafts.A).toBe('[Image #2][Image #1] x ')
   expect(useMoly.getState().imageDrafts.A).toHaveLength(2)
   expect(pasteHeldChips('A', 'other text', START)).toBeNull()
+})
+
+it('pasted hidden characters are cleaned into the draft and noted until it is emptied', () => {
+  useMoly.setState({ drafts: { A: 'xy' } })
+  expect(pasteDraftText('A', 'clean', { start: 1, end: 1 })).toBeNull()
+  expect(pasteDraftText('A', 'a\u200Bb\u202Ec\u{E0041}', { start: 1, end: 1 })).toBe(4)
+  expect(pasteDraftText('A', '\u200B!', { start: 5, end: 5 })).toBe(6)
+  expect(useMoly.getState().drafts.A).toBe('xabcy!')
+  expect(useMoly.getState().hiddenRemovals).toEqual({
+    A: { count: 4, kinds: ['tag', 'direction', 'zero-width'] }
+  })
+  editDraft('A', '')
+  expect(useMoly.getState().hiddenRemovals).toEqual({})
 })
 
 it('each session keeps its own draft text and chips across a switch', async () => {
@@ -1967,6 +2001,11 @@ it.each(['snapshot', 'event'] as const)(
         getTheme: async () => 'dark',
         getLimits: async () => [],
         getCliCheck: async () => null,
+        getCliUpdates: async () => ({
+          updates: defaultState().cliUpdates,
+          running: [],
+          updating: []
+        }),
         getPreviews: async () => [],
         getPendingAttention: async () => ({
           requests: [],
@@ -2153,6 +2192,30 @@ it('keeps a pin note and its images as sent while the batch is in flight, and sa
   expect(useMoly.getState().pinDrafts.A.p1.note).toBe('third')
 })
 
+it('answer images that could not be queued return to the draft without the answer', async () => {
+  vi.stubGlobal('window', {
+    moly: { sendPrompt: vi.fn(async () => ({ imagesError: 'Disk full' })) }
+  })
+  vi.mocked(readPromptImage).mockResolvedValue(png)
+  attachImages('A', [imageFile], START)
+  await flushImages()
+  useMoly.setState({ drafts: {} })
+  await expect(submitPrompt('A', 'yes', null)).rejects.toThrow('Disk full')
+  expect(useMoly.getState().imageDrafts.A).toHaveLength(1)
+  expect(useMoly.getState().drafts.A).toBeUndefined()
+})
+
+it.each(['steerError', 'imagesError'] as const)(
+  'a pin batch whose images did not reach the turn shows the %s message',
+  async (field) => {
+    vi.stubGlobal('window', {
+      moly: { sendFrontendBatch: vi.fn(async () => ({ [field]: 'Not sent' })) }
+    })
+    await sendPins('A')
+    expect(useMoly.getState().actionErrors.A).toBe('Not sent')
+  }
+)
+
 function rememberedState(): AppState {
   const state = defaultState()
   state.spaces[0].id = 'space'
@@ -2167,6 +2230,7 @@ function rememberedState(): AppState {
     name: 'Project',
     slug: 'project',
     repoPath: '/repo',
+    secrets: [],
     overrides: {}
   })
   state.settings.spaceId = 'space'
@@ -2339,6 +2403,7 @@ it('remembers the session project space instead of the selected Board space', ()
     slug: 'project',
     repoPath: '/repo',
     spaceId: 'space',
+    secrets: [],
     overrides: {}
   })
   state.spaces.push({ ...state.spaces[0], id: 'other' })
@@ -2371,6 +2436,7 @@ function navigationState(): AppState {
       name: spaceId,
       slug: spaceId,
       repoPath: '/repo',
+      secrets: [],
       overrides: {}
     }))
   )
@@ -2574,17 +2640,21 @@ it('toggleFold opens a folded block and closes it again, per session', () => {
   expect(useMoly.getState().openFolds.A).toEqual(['fold:2026-11-16'])
 })
 
-function stubOrchestratorOpen(): (created: boolean) => void {
-  let answer: (created: boolean) => void = () => {}
-  const pending = new Promise<boolean>((resolve) => (answer = resolve))
+type Opened = Awaited<ReturnType<typeof window.moly.openOrchestrator>>
+
+function stubOrchestratorMoly(
+  openOrchestrator: (projectId: string) => Promise<Opened>,
+  openSession = async (): Promise<void> => {}
+): void {
   vi.stubGlobal('window', {
-    moly: {
-      openOrchestrator: async () => ({ sessionId: 'orchestrator', created: await pending }),
-      openSession: async () => {},
-      rememberSelection: async () => {}
-    }
+    moly: { openOrchestrator, openSession, rememberSelection: async () => {} }
   })
-  return answer
+}
+
+function stubOrchestratorOpen(): (created: boolean) => void {
+  const opened = Promise.withResolvers<boolean>()
+  stubOrchestratorMoly(async () => ({ sessionId: 'orchestrator', created: await opened.promise }))
+  return opened.resolve
 }
 
 it.each([false, true])(
@@ -2607,6 +2677,33 @@ it('an orchestrator opened with no other selection shows its task', async () => 
   await opening
   expect(useMoly.getState().selectedSessionId).toBe('orchestrator')
   expect(useMoly.getState().orchestratorPanels.p?.openTaskId).toBe('t')
+})
+
+it('the last of two orchestrators asked for wins', async () => {
+  const replies = { p: Promise.withResolvers<Opened>(), q: Promise.withResolvers<Opened>() }
+  stubOrchestratorMoly((projectId) => replies[projectId as 'p' | 'q'].promise)
+  const first = openOrchestrator('p')
+  const second = openOrchestrator('q')
+  replies.p.resolve({ sessionId: 'p', created: false })
+  expect(await first).toBe(false)
+  expect(useMoly.getState().openingOrchestrator).toBe('q')
+  replies.q.resolve({ sessionId: 'q', created: false })
+  expect(await second).toBe(true)
+  expect(useMoly.getState().selectedSessionId).toBe('q')
+})
+
+it('two asks for one orchestrator make one request and open the created session once', async () => {
+  const reply = Promise.withResolvers<Opened>()
+  const ask = vi.fn(() => reply.promise)
+  const openSession = vi.fn(async () => {})
+  stubOrchestratorMoly(ask, openSession)
+  const first = openOrchestrator('p')
+  const second = openOrchestrator('p')
+  reply.resolve({ sessionId: 'orchestrator', created: true })
+  expect([await first, await second]).toEqual([false, true])
+  expect(ask).toHaveBeenCalledTimes(1)
+  expect(useMoly.getState().selectedSessionId).toBe('orchestrator')
+  expect(openSession).not.toHaveBeenCalled()
 })
 
 it('reads MCP secrets from Keychain only for new or re-saved servers and forgets removed ones', async () => {
@@ -2702,6 +2799,11 @@ it('takes the test progress main holds at connect, unless a newer one came meanw
         getTestProgress: () => answer,
         getState: async () => defaultState(),
         getCliCheck: async () => null,
+        getCliUpdates: async () => ({
+          updates: defaultState().cliUpdates,
+          running: [],
+          updating: []
+        }),
         getLimits: async () => [],
         getPendingAttention: async () => ({
           requests: [],

@@ -1,3 +1,4 @@
+import { DEFAULT_SIDEBAR_WIDTH, validSidebarWidth } from '../shared/sidebar-width'
 import { dropRetiredIntegration, dropRetiredRoles } from './retired-integration'
 import { sessionDeletionDate } from '../shared/sessions'
 import { migrateAccountNames } from './accounts/names'
@@ -8,10 +9,10 @@ import { CHAT_TEXT_DEFAULT, validChatTextSize } from '../shared/chat-text-size'
 import { defaultShortcuts, normalizeShortcuts } from '../shared/shortcuts'
 import { platform } from './platform'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { SessionTokens, Settings } from '../shared/types'
+import type { AgentTurn } from '../shared/checkpoint'
 import { DEVICE_IDS } from '../shared/preview-device'
 import { isAllowedPreviewUrl, savedPreviewUrl } from './preview/urls'
 import { previewSessionIds } from '../shared/session-preview'
@@ -23,10 +24,19 @@ import { GOAL_COUNTERS, GOAL_STATUSES } from '../shared/goal'
 import { rememberOpenedSession, validSelection } from '../shared/selection'
 import { isPositiveInteger } from '../shared/numbers'
 import { isMacLimit } from '../shared/task-limit'
+import { STAR_SCENES } from '../shared/star-scenes'
+import { dropBrokenComparisons } from '../shared/comparison'
+import {
+  ACCOUNT_LIMITS,
+  DEFAULT_COMPARE_SETTINGS,
+  validDefaultAgents
+} from '../shared/comparison-limit'
+import { validComparisons } from './compare/saved'
 import {
   AGENT_KINDS,
   SKILL_AGENT_ACCESS,
   COMPACT_MODES,
+  FAILED_TURN_ACTIONS,
   MIN_PREVIEW_WIDTH,
   PROMPT_IMAGE_TYPES,
   MERGE_POLICIES,
@@ -45,10 +55,12 @@ import {
   SCHEDULE_OUTCOMES,
   TICKET_PROVIDERS,
   EMPTY_IDENTITY,
+  SWEPT_AREAS,
   WORK_FIXES,
   WORK_STATES,
   WORK_STEP_STATUSES,
   type AppState,
+  type CliUpdate,
   type McpServerConfig,
   type RememberedSelection,
   type SessionPatch
@@ -57,8 +69,14 @@ import { t, tEnglish } from '../renderer/src/strings/t'
 import { isRecord } from '../shared/record'
 import { SCHEDULE_TIME, validDays } from '../shared/schedule-time'
 import { byId } from '../shared/by-id'
-import { renameHeld, renameHeldSync } from './busy-file'
-import { codeOf, isHeld } from './errno'
+import {
+  addBackup,
+  backupFiles,
+  newestBackupAt,
+  replaceFlushed,
+  replaceFlushedSync
+} from './state-files'
+import { codeOf, isHeld, fileFailed, hasCode, isPermissionDenied } from './errno'
 import { stamped, writtenByNewer } from './written-by'
 import { DEFAULT_STRICT_LINKS } from './strict/strict-lists'
 import {
@@ -73,8 +91,11 @@ import {
 import { APP_LANGUAGE_SETTINGS } from '../shared/app-language'
 import { SUMMARY_LANGUAGES } from '../shared/summary-language'
 import { STOP_KINDS } from '../shared/orchestrator/state'
+import { MODEL_FAMILIES } from '../shared/model-family'
+import { validProjectSecrets } from './secrets/project-secret-rules'
 
 export const STATE_VERSION = 2
+const BACKUP_GAP_MS = 10 * 60_000
 
 export function defaultState(): AppState {
   return {
@@ -103,6 +124,7 @@ export function defaultState(): AppState {
     ],
     projects: [],
     tasks: [],
+    comparisons: [],
     sessions: [],
     pendingPrompts: [],
     linearAccounts: [],
@@ -121,6 +143,7 @@ export function defaultState(): AppState {
       boardSelected: true,
       openedSessions: [],
       previewWidth: null,
+      sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
       switching: { thresholdPct: 2, autoSwitchSameVendor: true, autoContinueAtReset: true },
       idleReaperMinutes: 15,
       tasksOnThisMac: 'auto',
@@ -143,15 +166,31 @@ export function defaultState(): AppState {
       summaryLanguage: null,
       language: 'system',
       mergePolicy: 'pr',
-      newSessionSkillFlowId: null
+      newSessionSkillFlowId: null,
+      compare: { ...DEFAULT_COMPARE_SETTINGS },
+      keepAgentsUpdated: true
     },
     cliVerified: { claude: null, codex: null },
-    frontendTurns: [],
+    cliUpdates: { claude: { ...NO_CLI_UPDATE }, codex: { ...NO_CLI_UPDATE } },
+    molyUpdateLater: null,
+    ranRelease: null,
+    githubStar: { starred: false, nextOfferAt: null, shown: [] },
+    agentTurns: [],
     grokUsage: [],
     cleanupRuns: [],
     agentOffers: {},
     schedules: []
   }
+}
+
+const NO_CLI_UPDATE: CliUpdate = {
+  checkedAt: null,
+  installed: null,
+  latest: null,
+  later: null,
+  untried: false,
+  updatedAt: null,
+  failure: null
 }
 
 const LEGACY_SPACE_COLORS = [0, 7, 8, 6, 3, 9] as const
@@ -189,16 +228,32 @@ export function normalizeState(raw: unknown): AppState {
     Reflect.deleteProperty(space, 'higgsfieldConnected')
     Reflect.deleteProperty(space, 'higgsfieldSignedOut')
   }
-  for (const project of state.projects) project.overrides ??= {}
+  for (const project of state.projects) {
+    project.overrides ??= {}
+    project.secrets ??= []
+  }
+  state.comparisons ??= []
+  dropBrokenComparisons(state)
   migrateSpaceMergePolicy(state)
   state.settings.mergePolicy ??= 'pr'
   migrateSpaceSkillFlow(state)
   state.settings.newSessionSkillFlowId ??= null
+  // Comparisons ran the preset of every new session before they had one of their own.
+  state.settings.compare ??= {
+    ...DEFAULT_COMPARE_SETTINGS,
+    skillFlowId: state.settings.newSessionSkillFlowId
+  }
   state.settings.lidClosed ??= 'sleep'
   for (const task of state.tasks) {
     task.adopted ??= false
     task.ticket ??= null
     task.baseCommit ??= null
+    // A fix turn does not survive a restart: the author is asked instead.
+    const trail = task.localMerge?.refused?.clash
+    if (trail?.fixing) {
+      delete trail.fixing
+      trail.stopped = true
+    }
   }
   for (const session of state.sessions) {
     // A session that already holds an ACP session id counts as having run a turn.
@@ -214,9 +269,11 @@ export function normalizeState(raw: unknown): AppState {
     session.pausedUntil ??= null
     session.limitHit ??= null
     session.signInWait ??= null
+    session.failedTurn ??= null
     if (session.limitHit)
       session.limitHit = {
         ...session.limitHit,
+        at: session.limitHit.at ?? session.limitHit.resetsAt,
         kind: 'exhausted',
         error: t('limitPause.exhausted')
       }
@@ -256,7 +313,19 @@ export function normalizeState(raw: unknown): AppState {
   Reflect.deleteProperty(state, 'desktopMolyPlaces')
   Reflect.deleteProperty(state, 'writtenBy')
   state.mcpServers ??= []
-  state.frontendTurns ??= []
+  const legacyTurns: unknown = Reflect.get(state, 'frontendTurns')
+  state.agentTurns ??= Array.isArray(legacyTurns)
+    ? (legacyTurns as Omit<AgentTurn, 'frontend' | 'alongside'>[]).map((turn) => ({
+        ...turn,
+        frontend: true,
+        alongside: []
+      }))
+    : []
+  for (const turn of state.agentTurns) {
+    turn.revertedTo ??= null
+    turn.restore ??= null
+  }
+  Reflect.deleteProperty(state, 'frontendTurns')
   state.grokUsage ??= []
   state.agentProcesses ??= []
   state.settings.offerClipboardScreenshots ??= true
@@ -266,6 +335,7 @@ export function normalizeState(raw: unknown): AppState {
   state.settings.shortcuts = normalizeShortcuts(state.settings.shortcuts, platform)
   Reflect.deleteProperty(state.settings, 'desktopMoly')
   state.settings.previewWidth ??= null
+  state.settings.sidebarWidth ??= DEFAULT_SIDEBAR_WIDTH
   state.settings.switching ??= defaultState().settings.switching
   Reflect.deleteProperty(state.settings, 'memoryGuardGb')
   Reflect.deleteProperty(state.settings, 'boardSpaceFilter')
@@ -306,6 +376,20 @@ export function normalizeState(raw: unknown): AppState {
   state.schedules ??= []
   state.settings.notifications.scheduled ??= true
   state.cliVerified ??= { claude: null, codex: null }
+  state.cliUpdates ??= defaultState().cliUpdates
+  for (const update of Object.values(state.cliUpdates)) {
+    update.installed ??= null
+    update.later ??= null
+    update.untried ??= false
+    if (update.failure) update.failure.duringUpdate ??= false
+  }
+  state.settings.keepAgentsUpdated ??= true
+  state.molyUpdateLater = null
+  state.ranRelease ??= null
+  state.githubStar ??= defaultState().githubStar
+  state.githubStar.shown = (state.githubStar.shown ?? []).filter((scene) =>
+    oneOf(scene, STAR_SCENES)
+  )
   for (const prompt of state.pendingPrompts) {
     prompt.images ??= []
     prompt.fromSessionId ??= null
@@ -331,6 +415,29 @@ function usableState(value: unknown): AppState | null {
   return !writtenByNewer(value) && validState(value) ? normalizeState(value) : null
 }
 
+function newestUsable(backups: string[]): { state: AppState; savedAt: Date } | null {
+  for (const path of backups) {
+    let contents: string
+    try {
+      contents = readFileSync(path, 'utf8')
+    } catch (error) {
+      // A backup that is only held or locked may be the good one, so nothing is replaced.
+      if (isPermissionDenied(error) || hasCode(error, 'EBUSY')) throw fileFailed(path, error)
+      continue
+    }
+    let value: unknown
+    try {
+      value = JSON.parse(contents)
+    } catch {
+      continue
+    }
+    if (writtenByNewer(value)) throw new NewerDataError()
+    const state = usableState(value)
+    if (state) return { state, savedAt: statSync(path).mtime }
+  }
+  return null
+}
+
 export function parseState(contents: string): AppState | null {
   let value: unknown
   try {
@@ -349,13 +456,16 @@ export class StateStore {
   private saving: Promise<void> = Promise.resolve()
   private writeQueued = false
   private failure: Error | null = null
-  // Where load moved an unreadable state file, so the app can tell the user.
+  // The unreadable file a recovery left on disk, so the app can tell the user.
   recoveredFrom: string | null = null
+  // When the restored backup was made; null when nothing was restored.
+  restoredAt: Date | null = null
+  private backedUpAt: number | null = null
 
   constructor(private readonly filePath: string) {
     const loaded = this.load()
     this.state = loaded?.state ?? defaultState()
-    if (!loaded) this.writeNow(this.state)
+    if (!loaded || loaded.contents === null) this.writeNow(this.state)
     else if (stateFileText(this.state) !== loaded.contents) this.queueWrite()
   }
 
@@ -455,31 +565,61 @@ export class StateStore {
       return
     }
     this.saved(written)
+    await this.backUp(written)
   }
 
-  private load(): { state: AppState; contents: string } | null {
-    if (!existsSync(this.filePath)) return null
-    const contents = readFileSync(this.filePath, 'utf8')
+  private async backUp(state: AppState): Promise<void> {
+    try {
+      const now = Date.now()
+      this.backedUpAt ??= newestBackupAt(this.filePath)
+      if (this.backedUpAt !== null && Math.abs(now - this.backedUpAt) < BACKUP_GAP_MS) return
+      this.backedUpAt = now
+      const contents = stateFileText(state)
+      if (!parseState(contents)) throw new Error('The saved state would not load again')
+      await addBackup(this.filePath, contents)
+    } catch (error) {
+      console.error('Backing up the state failed', error)
+    }
+  }
+
+  private load(): { state: AppState; contents: string | null } | null {
+    const contents = existsSync(this.filePath) ? readFileSync(this.filePath, 'utf8') : null
+    const backups = backupFiles(this.filePath)
+    if (contents === null) {
+      return backups.length === 0 ? null : { state: this.recover(false, backups), contents: null }
+    }
     let parsed: unknown
     try {
       parsed = JSON.parse(contents)
     } catch {
-      this.recoveredFrom = `${this.filePath}.corrupt-${Date.now()}`
-      renameHeldSync(this.filePath, this.recoveredFrom)
-      return null
+      return { state: this.recover(true, backups), contents: null }
     }
     const state = usableState(parsed)
     if (!state) throw new NewerDataError()
     return { state, contents }
   }
 
+  // The damaged file is copied, not moved: a crash before the recovered state replaces it leaves it
+  // in place, and the next start recovers again.
+  private recover(damaged: boolean, backups: string[]): AppState {
+    const backup = newestUsable(backups)
+    if (damaged) {
+      this.recoveredFrom = `${this.filePath}.corrupt-${Date.now()}`
+      replaceFlushedSync(this.recoveredFrom, readFileSync(this.filePath))
+      // Windows can refuse to replace a read-only file.
+      if (platform === 'windows') chmodSync(this.filePath, 0o600)
+    } else if (!backup) this.recoveredFrom = backups[0]
+    this.restoredAt = backup?.savedAt ?? null
+    const state = backup?.state ?? defaultState()
+    state.recovery = { kept: {} }
+    // Automatic cleanup takes chat logs and rewind points the state does not list for leftovers.
+    state.settings.autoCleanup.on = false
+    return state
+  }
+
   private writeNow(state: AppState): void {
     mkdirSync(dirname(this.filePath), { recursive: true, mode: 0o700 })
-    writeFileSync(`${this.filePath}.tmp`, stateFileText(state), {
-      encoding: 'utf8',
-      mode: 0o600
-    })
-    renameHeldSync(`${this.filePath}.tmp`, this.filePath)
+    replaceFlushedSync(this.filePath, stateFileText(state))
   }
 }
 
@@ -500,8 +640,49 @@ function validCliVersions(value: unknown): boolean {
   return isRecord(value) && nullableString(value['claude']) && nullableString(value['codex'])
 }
 
+function validCliUpdates(value: unknown): boolean {
+  return isRecord(value) && validCliUpdate(value['claude']) && validCliUpdate(value['codex'])
+}
+
+function validCliUpdate(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  const { checkedAt, installed, latest, later, untried, updatedAt, failure } = value
+  return (
+    nullableString(checkedAt) &&
+    optional(installed, nullableString) &&
+    nullableString(latest) &&
+    optional(later, nullableString) &&
+    optional(untried, (flag) => typeof flag === 'boolean') &&
+    nullableString(updatedAt) &&
+    (failure === null ||
+      (isRecord(failure) &&
+        typeof failure['at'] === 'string' &&
+        typeof failure['reason'] === 'string' &&
+        optional(failure['duringUpdate'], (flag) => typeof flag === 'boolean')))
+  )
+}
+
 function nullableString(value: unknown): boolean {
   return value === null || typeof value === 'string'
+}
+
+function validRecovery(recovery: unknown): boolean {
+  if (!isRecord(recovery)) return false
+  const kept = recovery['kept']
+  return isRecord(kept) && SWEPT_AREAS.every((area) => optional(kept[area], stringList))
+}
+
+function validOutsideProcesses(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (entry) =>
+        isRecord(entry) &&
+        isPositiveInteger(entry['pid']) &&
+        Number(entry['pid']) > 1 &&
+        isPositiveInteger(entry['startedAt'])
+    )
+  )
 }
 
 function optional(value: unknown, valid: (value: unknown) => boolean): boolean {
@@ -561,12 +742,26 @@ function validCost(cost: unknown): boolean {
   )
 }
 
+function validSessionFlow(flow: unknown): boolean {
+  return (
+    isRecord(flow) &&
+    typeof flow['name'] === 'string' &&
+    stringList(flow['skills']) &&
+    optional(
+      flow['fresh'],
+      (fresh) =>
+        isRecord(fresh) && optional(fresh['document'], (document) => typeof document === 'string')
+    )
+  )
+}
+
 function validWork(work: unknown): boolean {
   return (
     isRecord(work) &&
     typeof work['chain'] === 'string' &&
     stringList(work['unchecked']) &&
     optional(work['landed'], (landed) => landed === true) &&
+    optional(work['flow'], validSessionFlow) &&
     rows(work['items'], ['id', 'title']) &&
     work['items'].every(
       (item) =>
@@ -579,6 +774,8 @@ function validWork(work: unknown): boolean {
         optional(item['stuckReason'], (reason) => typeof reason === 'string') &&
         optional(item['stuckKind'], (kind) => oneOf(kind, STOP_KINDS)) &&
         optional(item['forTicket'], (forTicket) => forTicket === true) &&
+        optional(item['closed'], (closed) => closed === true) &&
+        optional(item['lastReportAt'], validDate) &&
         rows(item['steps'], ['skill']) &&
         item['steps'].every(
           (step) =>
@@ -586,6 +783,29 @@ function validWork(work: unknown): boolean {
         ) &&
         validCounts(item['counts'])
     )
+  )
+}
+
+function validDate(value: unknown): boolean {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value))
+}
+
+function validRanRelease(value: unknown): boolean {
+  return (
+    value === null ||
+    (isRecord(value) &&
+      typeof value['version'] === 'string' &&
+      nullableString(value['updatedFrom']))
+  )
+}
+
+function validGithubStar(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value['starred'] === 'boolean' &&
+    (value['nextOfferAt'] === null || validDate(value['nextOfferAt'])) &&
+    // Any names: a newer build may have saved scenes this one lacks, and normalizeState drops them.
+    optional(value['shown'], stringList)
   )
 }
 
@@ -673,6 +893,18 @@ function validLocalMerge(value: unknown): boolean {
   return oneOf(value, LOCAL_MERGE_POLICIES)
 }
 
+function validClashTrail(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value['sessionId'] === 'string' &&
+    typeof value['fixTurns'] === 'number' &&
+    Number.isSafeInteger(value['fixTurns']) &&
+    value['fixTurns'] >= 0 &&
+    optional(value['fixing'], (fixing) => fixing === true) &&
+    optional(value['stopped'], (stopped) => stopped === true)
+  )
+}
+
 function validLocalMergeRecord(value: unknown): boolean {
   return (
     isRecord(value) &&
@@ -692,7 +924,9 @@ function validLocalMergeRecord(value: unknown): boolean {
         isRecord(refused) &&
         oneOf(refused['kind'], LOCAL_MERGE_REFUSALS) &&
         stringList(refused['files']) &&
-        typeof refused['tip'] === 'string'
+        typeof refused['tip'] === 'string' &&
+        optional(refused['targetTip'], (tip) => typeof tip === 'string') &&
+        optional(refused['clash'], validClashTrail)
     ) &&
     optional(value['given'], (given) => given === true)
   )
@@ -708,7 +942,10 @@ function validLimitHit(value: unknown): boolean {
     (isRecord(value) &&
       optional(value['kind'], (kind) => kind === 'exhausted') &&
       optional(value['stoppedWork'], stringList) &&
+      optional(value['family'], (family) => oneOf(family, MODEL_FAMILIES)) &&
       typeof value['limitId'] === 'string' &&
+      // Hits saved before 'at' lack it; normalizeState fills it in.
+      optional(value['at'], (at) => typeof at === 'string') &&
       (value['window'] === null || oneOf(value['window'], LIMIT_WINDOWS)) &&
       typeof value['resetsAt'] === 'string' &&
       typeof value['estimated'] === 'boolean' &&
@@ -762,6 +999,18 @@ function validSwitching(value: unknown): boolean {
     Number(value['thresholdPct']) <= 100 &&
     typeof value['autoSwitchSameVendor'] === 'boolean' &&
     typeof value['autoContinueAtReset'] === 'boolean'
+  )
+}
+
+function validCompareSettings(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Array.isArray(value['agents']) &&
+    validDefaultAgents(value['agents']) &&
+    value['agents'].every((agent) => oneOf(agent, AGENT_KINDS)) &&
+    typeof value['needsPreset'] === 'boolean' &&
+    nullableString(value['skillFlowId']) &&
+    ACCOUNT_LIMITS.some((limit) => limit === value['maxAccounts'])
   )
 }
 
@@ -899,8 +1148,6 @@ function validSavedPreview(value: unknown): boolean {
 }
 
 function validOutsideApps(value: unknown): boolean {
-  const date = (value: unknown): boolean =>
-    typeof value === 'string' && Number.isFinite(Date.parse(value))
   return (
     isRecord(value) &&
     typeof value.enabled === 'boolean' &&
@@ -908,8 +1155,8 @@ function validOutsideApps(value: unknown): boolean {
     value.connections.every(
       (connection) =>
         /^[a-f0-9]{64}$/.test(String(connection.tokenHash)) &&
-        date(connection.createdAt) &&
-        (connection.lastCalledAt === null || date(connection.lastCalledAt)) &&
+        validDate(connection.createdAt) &&
+        (connection.lastCalledAt === null || validDate(connection.lastCalledAt)) &&
         Object.keys(connection).every((key) =>
           ['id', 'label', 'spaceId', 'tokenHash', 'createdAt', 'lastCalledAt'].includes(key)
         )
@@ -917,9 +1164,14 @@ function validOutsideApps(value: unknown): boolean {
   )
 }
 
+function validTurnRows(turns: unknown): turns is Record<string, unknown>[] {
+  return (
+    rows(turns, ['id', 'taskId', 'sessionId']) &&
+    turns.every((turn) => nullableString(turn['before']))
+  )
+}
+
 function validSchedules(value: unknown): boolean {
-  const date = (value: unknown): boolean =>
-    typeof value === 'string' && Number.isFinite(Date.parse(value))
   return (
     rows(value, ['taskId', 'agent', 'prompt', 'time']) &&
     value.every(
@@ -928,12 +1180,12 @@ function validSchedules(value: unknown): boolean {
         Array.isArray(schedule['days']) &&
         validDays(schedule['days']) &&
         SCHEDULE_TIME.test(String(schedule['time'])) &&
-        (schedule['pausedAt'] === null || date(schedule['pausedAt'])) &&
-        (schedule['resumedAt'] === null || date(schedule['resumedAt'])) &&
+        (schedule['pausedAt'] === null || validDate(schedule['pausedAt'])) &&
+        (schedule['resumedAt'] === null || validDate(schedule['resumedAt'])) &&
         rows(schedule['runs'], ['at', 'outcome']) &&
         schedule['runs'].every(
           (run) =>
-            date(run['at']) &&
+            validDate(run['at']) &&
             oneOf(run['outcome'], SCHEDULE_OUTCOMES) &&
             nullableString(run['sessionId'])
         )
@@ -943,7 +1195,8 @@ function validSchedules(value: unknown): boolean {
 
 export function validStateShape(value: unknown): value is Record<string, unknown> {
   if (!isRecord(value)) return false
-  const { spaces, projects, tasks, sessions, pendingPrompts, settings, cliVerified } = value
+  const { spaces, projects, tasks, sessions, pendingPrompts, settings, cliVerified, cliUpdates } =
+    value
   if (
     !rows(spaces, ['id', 'name', 'slug']) ||
     spaces.length === 0 ||
@@ -989,10 +1242,16 @@ export function validStateShape(value: unknown): value is Record<string, unknown
         oneOf(space['permissionPolicy'], PERMISSION_POLICIES) &&
         validSpaceFields(space)
     ) &&
-    projects.every((project) => optional(project['overrides'], validOverrides)) &&
+    projects.every(
+      (project) =>
+        optional(project['overrides'], validOverrides) &&
+        // A reserved or malformed name refuses the whole file, so no launch ever reads one.
+        optional(project['secrets'], validProjectSecrets)
+    ) &&
     validMcpSettings(value) &&
     optional(value['offeredClipboardImages'], stringList) &&
     optional(value['outsideApps'], validOutsideApps) &&
+    optional(value['comparisons'], validComparisons) &&
     optional(value['schedules'], validSchedules) &&
     optional(
       value['agentProcesses'],
@@ -1003,13 +1262,21 @@ export function validStateShape(value: unknown): value is Record<string, unknown
             isPositiveInteger(entry['pid']) &&
             Number(entry['pid']) > 1 &&
             /^[a-zA-Z0-9-]+$/.test(String(entry['token'])) &&
-            optional(entry['startedAt'], isPositiveInteger)
+            optional(entry['startedAt'], isPositiveInteger) &&
+            optional(entry['outside'], validOutsideProcesses)
         )
     ) &&
     validAccounts(value) &&
     optional(value['closedByQuit'], (closed) => typeof closed === 'boolean') &&
-    optional(value['frontendTurns'], (turns) =>
-      rows(turns, ['id', 'taskId', 'sessionId', 'before'])
+    optional(value['recovery'], validRecovery) &&
+    optional(value['frontendTurns'], validTurnRows) &&
+    optional(
+      value['agentTurns'],
+      (turns) =>
+        validTurnRows(turns) &&
+        turns.every(
+          (turn) => typeof turn['frontend'] === 'boolean' && stringList(turn['alongside'])
+        )
     ) &&
     optional(
       value['grokUsage'],
@@ -1028,19 +1295,7 @@ export function validStateShape(value: unknown): value is Record<string, unknown
         optional(session['waitingForConnection'], (value) => typeof value === 'boolean') &&
         optional(session['recoveryExhausted'], (value) => typeof value === 'boolean') &&
         optional(session['preview'], validSavedPreview) &&
-        optional(
-          session['skillFlow'],
-          (flow) =>
-            isRecord(flow) &&
-            typeof flow['name'] === 'string' &&
-            stringList(flow['skills']) &&
-            optional(
-              flow['fresh'],
-              (fresh) =>
-                isRecord(fresh) &&
-                optional(fresh['document'], (document) => typeof document === 'string')
-            )
-        ) &&
+        optional(session['skillFlow'], validSessionFlow) &&
         optional(session['cost'], validCost) &&
         optional(session['work'], validWork) &&
         optional(session['checker'], validChecker) &&
@@ -1084,6 +1339,14 @@ export function validStateShape(value: unknown): value is Record<string, unknown
           session['signInWait'],
           (wait) => wait === null || (isRecord(wait) && nullableString(wait['accountId']))
         ) &&
+        optional(
+          session['failedTurn'],
+          (failed) =>
+            failed === null ||
+            (isRecord(failed) &&
+              typeof failed['id'] === 'string' &&
+              oneOf(failed['action'], FAILED_TURN_ACTIONS))
+        ) &&
         optional(session['accountId'], nullableString) &&
         (session['effortName'] === undefined || nullableString(session['effortName'])) &&
         (session['modelName'] === undefined || nullableString(session['modelName'])) &&
@@ -1109,7 +1372,7 @@ export function validStateShape(value: unknown): value is Record<string, unknown
         optional(prompt['fromSessionId'], nullableString) &&
         optional(prompt['kind'], (value) => oneOf(value, COMPACT_MODES)) &&
         optional(prompt['startsTurn'], (value) => typeof value === 'boolean') &&
-        oneOf(prompt['status'], ['queued', 'dispatched']) &&
+        oneOf(prompt['status'], ['queued', 'dispatched', 'failed']) &&
         optional(prompt['reason'], (reason) => oneOf(reason, CONTINUE_REASONS)) &&
         (prompt['origin'] === undefined || oneOf(prompt['origin'], TURN_ORIGINS))
     ) &&
@@ -1117,6 +1380,7 @@ export function validStateShape(value: unknown): value is Record<string, unknown
       settings['previewWidth'],
       (value) => value === null || (nonNegativeNumber(value) && value >= MIN_PREVIEW_WIDTH)
     ) &&
+    optional(settings['sidebarWidth'], validSidebarWidth) &&
     optional(settings['startWindowForNewAccounts'], (value) => typeof value === 'boolean') &&
     optional(settings['windowStartMigrated'], (value) => typeof value === 'boolean') &&
     optional(settings['chatTextSize'], validChatTextSize) &&
@@ -1136,10 +1400,15 @@ export function validStateShape(value: unknown): value is Record<string, unknown
     optional(settings['language'], (value) => oneOf(value, APP_LANGUAGE_SETTINGS)) &&
     optional(settings['mergePolicy'], validMergePolicy) &&
     optional(settings['newSessionSkillFlowId'], nullableString) &&
+    optional(settings['compare'], validCompareSettings) &&
+    optional(settings['keepAgentsUpdated'], (value) => typeof value === 'boolean') &&
+    optional(cliUpdates, validCliUpdates) &&
     optional(settings['lidClosed'], (value) => oneOf(value, LID_CLOSED_CHOICES)) &&
     optional(value['lastCleanup'], (run) => run === null || validLegacyCleanupRun(run)) &&
     optional(value['cleanupRuns'], (runs) => Array.isArray(runs) && runs.every(validCleanupRun)) &&
     optional(value['agentOffers'], validAgentOffers) &&
+    optional(value['githubStar'], validGithubStar) &&
+    optional(value['ranRelease'], validRanRelease) &&
     isPositiveInteger(settings['idleReaperMinutes']) &&
     typeof settings['sidebarCollapsed'] === 'boolean' &&
     oneOf(settings['appearance'], APPEARANCES) &&
@@ -1164,7 +1433,5 @@ function stateFileText(state: AppState): string {
 }
 
 export async function writeStateFile(filePath: string, value: unknown): Promise<void> {
-  const temporary = `${filePath}.tmp`
-  await writeFile(temporary, JSON.stringify(value, null, 2), { encoding: 'utf8', mode: 0o600 })
-  await renameHeld(temporary, filePath)
+  await replaceFlushed(filePath, JSON.stringify(value, null, 2))
 }

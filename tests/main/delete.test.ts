@@ -20,10 +20,13 @@ import { deleteTarget, deletionPreview } from '../../src/main/deletion'
 import { SessionManager, type SessionManagerDeps } from '../../src/main/agents/session-manager'
 import { PromptImageStash } from '../../src/main/agents/prompt-images'
 import { StateStore } from '../../src/main/store'
+import { setOwnedSecretStore } from '../../src/main/secrets/owned'
+import { ProjectSecrets, projectSecretService } from '../../src/main/secrets/project-secrets'
+import { memorySecretStore } from '../fixtures/memory-secret-store'
 import { createSpace } from '../../src/main/spaces'
 import { paths } from '../../src/main/paths'
 import { connect } from '../../src/main/outside-apps/connections'
-import type { DeletionTarget, Task } from '../../src/shared/types'
+import type { DeletionPreview, DeletionTarget, Task } from '../../src/shared/types'
 import type { Platform } from '../../src/shared/platform'
 import { ControlledAgent } from '../fixtures/controlled-agent'
 import { crlfGitEnv, fixtureGitEnv, runGit } from '../fixtures/git'
@@ -47,9 +50,14 @@ const deps = (): Parameters<typeof deleteTarget>[0] => ({
   store,
   sessions,
   gitEnv: async () => env,
-  platform
+  platform,
+  secrets: new ProjectSecrets({ store, refreshIdentities: () => {} }),
+  tests: { keepOutOf: (_taskIds, work) => work() }
 })
-const remove = (target: DeletionTarget): Promise<void> => deleteTarget(deps(), target)
+const look = (target: DeletionTarget): Promise<DeletionPreview> => deletionPreview(deps(), target)
+const remove = async (target: DeletionTarget): Promise<void> => {
+  expect(await deleteTarget(deps(), target, (await look(target)).fingerprint)).toBeNull()
+}
 const branchRef = async (branch: string): Promise<string> =>
   runGit(env, repo, 'for-each-ref', '--format=%(objectname)', `refs/heads/${branch}`)
 const task = (id: string): Task | undefined => store.get().tasks.find((item) => item.id === id)
@@ -98,6 +106,7 @@ beforeEach(async () => {
       name: 'Repo',
       slug: 'repo',
       repoPath: repo,
+      secrets: [],
       overrides: {}
     })
   })
@@ -111,6 +120,7 @@ beforeEach(async () => {
     })
   }
   sessions = new SessionManager({
+    nodeRunner: process.execPath,
     agentLogs: logs,
     store,
     images: new PromptImageStash(join(root, 'images')),
@@ -126,6 +136,7 @@ beforeEach(async () => {
   })
 })
 afterEach(async () => {
+  setOwnedSecretStore(null)
   await sessions.shutdown()
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
@@ -141,11 +152,11 @@ it('previews what a task loses: uncommitted files and commits that only its bran
   await runGit(env, repo, 'update-ref', 'refs/remotes/origin/moly/a', 'refs/heads/moly/a')
   await runGit(env, worktree, 'commit', '--allow-empty', '-m', 'local one')
   await runGit(env, worktree, 'commit', '--allow-empty', '-m', 'local two')
-  expect(await deletionPreview(deps(), { kind: 'task', id: 'a' })).toEqual({
+  expect(await deletionPreview(deps(), { kind: 'task', id: 'a' })).toMatchObject({
     losses: [{ taskId: 'a', uncommitted: 2, commits: 2 }],
     missingRepos: []
   })
-  expect(await deletionPreview(deps(), { kind: 'project', id: 'project' })).toEqual({
+  expect(await deletionPreview(deps(), { kind: 'project', id: 'project' })).toMatchObject({
     losses: [
       { taskId: 'a', uncommitted: 2, commits: 2 },
       { taskId: 'b', uncommitted: 0, commits: 0 }
@@ -159,7 +170,7 @@ it('previews the same loss when git answers in CRLF', async () => {
   await writeFile(join(worktree, 'new.txt'), 'new\n')
   await runGit(env, worktree, 'commit', '--allow-empty', '-m', 'local')
   env = await crlfGitEnv(env, root)
-  expect(await deletionPreview(deps(), { kind: 'task', id: 'a' })).toEqual({
+  expect(await deletionPreview(deps(), { kind: 'task', id: 'a' })).toMatchObject({
     losses: [{ taskId: 'a', uncommitted: 1, commits: 1 }],
     missingRepos: []
   })
@@ -192,6 +203,166 @@ it('previews a task without its worktree folder and reports a check that fails',
   expect((await deletionPreview(deps(), { kind: 'task', id: 'a' })).losses).toEqual([
     { taskId: 'a', error: 'git broke' }
   ])
+})
+
+const kinds = ['task', 'project', 'space'] as const
+
+async function targetOf(kind: DeletionTarget['kind']): Promise<DeletionTarget> {
+  if (kind === 'space') return { kind, id: (await isolatedSpace()).spaceId }
+  return { kind, id: kind === 'task' ? 'a' : 'project' }
+}
+
+it.each(
+  kinds.flatMap((kind) =>
+    (
+      [
+        ['file', { uncommitted: 2, commits: 0 }],
+        ['commit', { uncommitted: 1, commits: 1 }],
+        ['replacement file', { uncommitted: 1, commits: 0 }]
+      ] as const
+    ).map(([change, counts]) => [kind, change, counts] as const)
+  )
+)(
+  'a %s with a late %s is kept and previewed again; a second confirmation deletes it',
+  async (kind, change, counts) => {
+    const target = await targetOf(kind)
+    const worktree = await addTask('a')
+    await writeFile(join(worktree, 'seen.txt'), 'seen\n')
+    const seen = await look(target)
+    if (change === 'commit') {
+      await runGit(env, worktree, 'commit', '--allow-empty', '-m', 'late')
+    } else {
+      if (change === 'replacement file') await rm(join(worktree, 'seen.txt'))
+      await writeFile(join(worktree, 'late.txt'), 'late\n')
+    }
+    const changed = await deleteTarget(deps(), target, seen.fingerprint)
+    expect(changed?.losses).toEqual([{ taskId: 'a', ...counts }])
+    await intact('a', worktree)
+    expect(store.get().sessions).toHaveLength(1)
+    expect(logs.remove).not.toHaveBeenCalled()
+    expect(await deleteTarget(deps(), target, changed?.fingerprint ?? '')).toBeNull()
+    expect(task('a')).toBeUndefined()
+    expect(existsSync(worktree)).toBe(false)
+    expect(await branchRef('moly/a')).toBe('')
+  }
+)
+
+it.each(['project', 'space'] as const)(
+  'a %s that gained a worktree after its preview is kept whole',
+  async (kind) => {
+    const target = await targetOf(kind)
+    const a = await addTask('a')
+    const seen = await look(target)
+    const late = await addTask('late')
+    const changed = await deleteTarget(deps(), target, seen.fingerprint)
+    expect(changed?.losses.map(({ taskId }) => taskId)).toEqual(['a', 'late'])
+    await intact('a', a)
+    await intact('late', late)
+  }
+)
+
+it('a late commit on a detached HEAD is kept until it is confirmed', async () => {
+  const worktree = await addTask('a')
+  await runGit(env, worktree, 'checkout', '--detach')
+  const target = await targetOf('task')
+  const seen = await look(target)
+  await runGit(env, worktree, 'commit', '--allow-empty', '-m', 'late')
+  const changed = await deleteTarget(deps(), target, seen.fingerprint)
+  expect(changed?.losses).toEqual([{ taskId: 'a', uncommitted: 0, commits: 1 }])
+  await intact('a', worktree)
+  expect(await deleteTarget(deps(), target, changed?.fingerprint ?? '')).toBeNull()
+  expect(existsSync(worktree)).toBe(false)
+})
+
+it('commits on the detached HEAD of a worktree missing with its parent folders count as lost', async () => {
+  await mkdir(join(root, 'real'))
+  await symlink(join(root, 'real'), join(root, 'linked'))
+  const worktree = await addTask('a', 'project', false, join(root, 'linked', 'space', 'repo', 'a'))
+  await runGit(env, worktree, 'checkout', '--detach')
+  await runGit(env, worktree, 'commit', '--allow-empty', '-m', 'detached')
+  await rm(join(root, 'real', 'space'), { recursive: true })
+  expect((await look({ kind: 'task', id: 'a' })).losses).toEqual([
+    { taskId: 'a', uncommitted: 0, commits: 1 }
+  ])
+})
+
+it('reordering the sidebar after the preview does not ask again', async () => {
+  const target = await targetOf('project')
+  await addTask('a')
+  await addTask('b')
+  const seen = await look(target)
+  store.update((draft) => {
+    draft.tasks.reverse()
+  })
+  expect(await deleteTarget(deps(), target, seen.fingerprint)).toBeNull()
+})
+
+it('a space that gained an empty project after its preview is kept', async () => {
+  const target = await targetOf('space')
+  const seen = await look(target)
+  store.update((draft) => {
+    draft.projects.push({ ...draft.projects[0], id: 'late', name: 'Late', slug: 'late' })
+  })
+  expect(await deleteTarget(deps(), target, seen.fingerprint)).not.toBeNull()
+  expect(store.get().projects.map(({ id }) => id)).toEqual(['project', 'late'])
+})
+
+it('a repository folder that goes after the preview asks again', async () => {
+  await addTask('a')
+  const target = await targetOf('task')
+  const seen = await look(target)
+  await rm(repo, { recursive: true })
+  const changed = await deleteTarget(deps(), target, seen.fingerprint)
+  expect(changed?.missingRepos).toEqual(['project'])
+  expect(store.get().sessions).toHaveLength(1)
+  expect(task('a')).toBeDefined()
+})
+
+it.each(kinds)(
+  'a %s that cannot be checked is kept with its sessions, even when its preview failed too',
+  async (kind) => {
+    const target = await targetOf(kind)
+    const worktree = await addTask('a')
+    const original = gitModule.git
+    const spy = vi.spyOn(gitModule, 'git').mockImplementation(async (cwd, args, gitEnv) => {
+      if (args[0] === 'status') throw new Error('git broke')
+      return original(cwd, args, gitEnv)
+    })
+    const seen = await look(target)
+    await expect(deleteTarget(deps(), target, seen.fingerprint)).rejects.toThrow(
+      t('errors.delete.checkFailed', { task: 'Task a', reason: 'git broke' })
+    )
+    await intact('a', worktree)
+    expect(store.get().sessions).toHaveLength(1)
+    spy.mockRestore()
+    const changed = await deleteTarget(deps(), target, seen.fingerprint)
+    expect(changed?.losses).toEqual([{ taskId: 'a', uncommitted: 0, commits: 0 }])
+    await intact('a', worktree)
+  }
+)
+
+it('on Windows a removal cut short after .git went lists what is left; deleting again finishes', async () => {
+  platform = 'windows'
+  const worktree = await addTask('a')
+  const original = gitModule.git
+  vi.spyOn(gitModule, 'git').mockImplementation(async (cwd, args, gitEnv) => {
+    if (args[0] === 'worktree' && args[1] === 'remove') {
+      await rm(join(worktree, '.git'), { force: true })
+      throw new Error('Permission denied')
+    }
+    return original(cwd, args, gitEnv)
+  })
+  const held = vi
+    .spyOn(busyFile, 'removeFolder')
+    .mockRejectedValueOnce(Object.assign(new Error('EBUSY: busy'), { code: 'EBUSY' }))
+  await expect(remove({ kind: 'task', id: 'a' })).rejects.toThrow()
+  expect(held).toHaveBeenCalled()
+  expect((await look({ kind: 'task', id: 'a' })).losses).toEqual([
+    { taskId: 'a', uncommitted: 1, commits: 0 }
+  ])
+  await remove({ kind: 'task', id: 'a' })
+  expect(task('a')).toBeUndefined()
+  expect(existsSync(worktree)).toBe(false)
 })
 
 it.each([false, true])(
@@ -306,15 +477,18 @@ it('a session removal that fails part way keeps the worktree, branch and task; d
 it('never deletes a folder that is not a worktree of the repository; once it is gone, deleting again finishes', async () => {
   const folder = join(root, 'elsewhere')
   await mkdir(folder)
+  await runGit(env, folder, 'init')
   await writeFile(join(folder, 'keep.txt'), 'keep')
   await runGit(env, repo, 'branch', 'moly/a')
   store.update((draft) => {
     draft.tasks.push(taskOf('a', { worktreePath: folder, title: 'Task a' }))
+    draft.sessions.push(sessionOf('s-a', { taskId: 'a', acpSessionId: logId }))
   })
   await expect(remove({ kind: 'task', id: 'a' })).rejects.toThrow(
     t('errors.delete.notWorktree', { path: folder, repo, task: 'Task a' })
   )
   expect(await readFile(join(folder, 'keep.txt'), 'utf8')).toBe('keep')
+  expect(store.get().sessions).toHaveLength(1)
   expect(task('a')).toBeDefined()
   expect(await branchRef('moly/a')).not.toBe('')
   await rm(folder, { recursive: true })
@@ -429,6 +603,31 @@ it('deletes a project: each of its tasks, then the project; its repository folde
   expect(store.get().tasks.map(({ id }) => id)).toEqual(['c'])
   expect(existsSync(join(repo, '.git'))).toBe(true)
   expect(await readFile(join(repo, 'README.md'), 'utf8')).toBe('fixture\n')
+})
+
+it('deletes the secret values of a deleted project; one it cannot delete keeps the project and its name', async () => {
+  const secrets = memorySecretStore()
+  setOwnedSecretStore(secrets.store)
+  const service = projectSecretService('project')
+  secrets.values.set(`${service}|A_KEY`, 'a')
+  secrets.values.set(`${service}|B_KEY`, 'b')
+  store.update((draft) => {
+    draft.projects[0].secrets = [
+      { name: 'A_KEY', revision: 1 },
+      { name: 'B_KEY', revision: 1 }
+    ]
+  })
+  secrets.failRemove.add('B_KEY')
+  await expect(remove({ kind: 'project', id: 'project' })).rejects.toThrow(
+    t('errors.delete.secretFailed', { project: 'Repo', name: 'B_KEY', reason: 'locked' })
+  )
+  expect(store.get().projects[0].secrets).toEqual([{ name: 'B_KEY', revision: 1 }])
+  expect([...secrets.values.keys()]).toEqual([`${service}|B_KEY`])
+
+  secrets.failRemove.clear()
+  await remove({ kind: 'project', id: 'project' })
+  expect(store.get().projects).toEqual([])
+  expect(secrets.values.size).toBe(0)
 })
 
 it('a project whose second task fails stays with that task and the next; the first is gone', async () => {
@@ -691,8 +890,11 @@ it.each(['project', 'space'] as const)(
     })
     await rm(repo, { recursive: true })
     const target = { kind, id: kind === 'project' ? 'project' : space.spaceId }
-    expect(await deletionPreview(deps(), target)).toEqual({ losses: [], missingRepos: ['project'] })
-    expect(await deletionPreview(deps(), { kind: 'task', id: 'a' })).toEqual({
+    expect(await deletionPreview(deps(), target)).toMatchObject({
+      losses: [],
+      missingRepos: ['project']
+    })
+    expect(await deletionPreview(deps(), { kind: 'task', id: 'a' })).toMatchObject({
       losses: [],
       missingRepos: ['project']
     })

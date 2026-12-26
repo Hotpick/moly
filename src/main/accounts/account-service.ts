@@ -10,6 +10,7 @@ import type {
   AccountFreeze,
   AccountHealth,
   AccountKind,
+  AccountLoginOptions,
   AppState,
   MolyEvent,
   Vendor
@@ -23,7 +24,14 @@ import { claudeCredentials } from '../secrets/claude-credentials'
 import { readAccountIdentity, sameAccount, type AccountIdentity } from './identity'
 import { paths } from '../paths'
 import type { StateStore } from '../store'
-import { claudeStatus, codexStatus, ghStatus, grokStatus } from './cli'
+import {
+  claudeStatus,
+  codexStatus,
+  ghAuthToken,
+  ghReusableLogins,
+  ghStatus,
+  grokStatus
+} from './cli'
 import {
   accountDir,
   provisionClaudeDir,
@@ -59,10 +67,11 @@ const TIMEOUT_MS = 600_000
 export interface AccountServiceDeps {
   store: StateStore
   emit: (event: MolyEvent) => void
+  forgetLimitHistory: (accountId: string) => void
   pathValue: () => Promise<string>
   isInUse: (accountId: string) => boolean
   shellEnv: () => Promise<NodeJS.ProcessEnv>
-  openUrl: (url: string) => Promise<void>
+  openUrl: (url: string) => Promise<unknown>
   copyText: (text: string) => void
   // 'check' comes from a health check, which can read a login the service refuses as fine;
   // 'signIn' from a sign-in finished in Moly.
@@ -97,6 +106,7 @@ interface LoginTarget {
   env: NodeJS.ProcessEnv
   label: string | undefined
   isNew: boolean
+  ghToken?: string
 }
 
 function pendingOf(
@@ -170,10 +180,21 @@ export class AccountService {
 
   constructor(private readonly deps: AccountServiceDeps) {}
 
-  async startLogin(
-    kind: AccountKind,
-    opts: { label?: string; accountId?: string }
-  ): Promise<{ loginId: string }> {
+  // What the user's own gh is signed in to and Moly does not have yet.
+  async availableGhLogins(): Promise<string[]> {
+    const pathValue = await this.deps.pathValue()
+    const [gh, shellEnv] = await Promise.all([requireGh(pathValue), this.deps.shellEnv()])
+    const logins = await ghReusableLogins(
+      gh,
+      shellEnv['GH_CONFIG_DIR'] ?? null,
+      { ...shellEnv, PATH: pathValue },
+      this.healthStop.signal
+    )
+    const added = this.deps.store.read((state) => state.githubAccounts)
+    return logins.filter((login) => !added.some((account) => sameText(account.login, login)))
+  }
+
+  async startLogin(kind: AccountKind, opts: AccountLoginOptions): Promise<{ loginId: string }> {
     if (this.active) throw new Error(t('errors.accountLoginBusy'))
     if (kind !== 'github' && opts.accountId === undefined && opts.label?.trim()) {
       const label = opts.label
@@ -300,6 +321,7 @@ export class AccountService {
     this.publishHealth()
     // A state file that still named the account would point at a deleted folder after a restart.
     await this.deps.store.flush()
+    this.deps.forgetLimitHistory(id)
     await removeUnusedAccountDir(folder).catch((error: unknown) => {
       throw new Error(t('errors.accountFolderRemoveFailed', { reason: messageOf(error) }), {
         cause: error
@@ -491,7 +513,7 @@ export class AccountService {
   private async setUp(
     login: Login,
     kind: AccountKind,
-    opts: { label?: string; accountId?: string }
+    opts: AccountLoginOptions
   ): Promise<LoginTarget | null> {
     const pathValue = await this.deps.pathValue()
     if (login.abort.signal.aborted) return null
@@ -499,6 +521,19 @@ export class AccountService {
     if (login.abort.signal.aborted) return null
     const shellEnv = await this.deps.shellEnv()
     if (login.abort.signal.aborted) return null
+    const env = { ...cleanAmbientEnv(shellEnv), PATH: pathValue }
+    let ghToken: string | undefined
+    if (kind === 'github' && opts.ghLogin !== undefined) {
+      const folder = shellEnv['GH_CONFIG_DIR'] ?? null
+      const reusable = await ghReusableLogins(bin, folder, env, login.abort.signal)
+      const found = reusable.includes(opts.ghLogin)
+        ? await ghAuthToken(bin, folder, opts.ghLogin, env)
+        : null
+      if (login.abort.signal.aborted) return null
+      if (found === null) throw new Error(t('errors.ghLoginUnusable', { login: opts.ghLogin }))
+      ghToken = found
+      login.submitted.push(found)
+    }
     const target = this.target(kind, opts.accountId)
     if (login.abort.signal.aborted) return null
     await writePendingSignIn(pendingOf({ kind, ...target }, null))
@@ -516,9 +551,10 @@ export class AccountService {
       accountId: target.id,
       dir: target.dir,
       bin,
-      env: { ...cleanAmbientEnv(shellEnv), PATH: pathValue },
+      env,
       label: opts.label?.trim() || undefined,
-      isNew: target.isNew
+      isNew: target.isNew,
+      ghToken
     }
   }
 
@@ -549,7 +585,8 @@ export class AccountService {
         target.kind,
         target.bin,
         target.dir,
-        target.env
+        target.env,
+        target.ghToken
       )
       login.run = run
       if (run.pid !== undefined) await writePendingSignIn(pendingOf(target, run.pid))

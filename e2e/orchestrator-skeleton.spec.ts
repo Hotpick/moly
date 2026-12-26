@@ -8,6 +8,7 @@ import { fixtureGitEnv, runGit } from '../tests/fixtures/git'
 import {
   TURN,
   close,
+  exitCopy,
   launch,
   launchApp,
   openOrchestrator,
@@ -15,7 +16,6 @@ import {
   quitCopy,
   watchReplies
 } from './launch'
-import { fakeAgentCommand } from '../tests/fixtures/fake-agent-command'
 
 // The fake planner makes the goal one task; the fake builder runs what follows SH in its worktree,
 // here committing one file.
@@ -32,6 +32,7 @@ async function seedProject(dir: string, folder: string): Promise<void> {
     name: 'notes-app',
     slug: 'notes-app',
     repoPath: realpathSync(folder),
+    secrets: [],
     overrides: {}
   })
   await mkdir(join(dir, 'user-data'), { recursive: true })
@@ -61,7 +62,6 @@ const builtTasks = (page: Page): Promise<{ worktreePath: string; builderSessionI
 const worktreeOf = async (page: Page): Promise<string> => (await builtTasks(page))[0].worktreePath
 
 test('a goal in words reaches ready, and Accept puts a commit in main and removes the worktree', async () => {
-  test.setTimeout(90_000)
   const launched = await launch((dir) => seedProject(dir, join(dir, 'notes-app')))
   const { page, repo, dir } = launched
   const env = fixtureGitEnv(dir)
@@ -89,7 +89,6 @@ test('a goal in words reaches ready, and Accept puts a commit in main and remove
 })
 
 test('a folder without git gets git init, and uncommitted changes in main make Accept refuse', async () => {
-  test.setTimeout(90_000)
   const launched = await launch(async (dir) => {
     await mkdir(join(dir, 'plain-app'))
     await seedProject(dir, join(dir, 'plain-app'))
@@ -100,11 +99,11 @@ test('a folder without git gets git init, and uncommitted changes in main make A
   try {
     expect(existsSync(join(folder, '.git'))).toBe(false)
     await giveGoal(page)
-    await expect(page.getByText(t('orchestrator.repoInitialized'))).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText(t('orchestrator.repoInitialized'))).toBeVisible(TURN)
     expect(existsSync(join(folder, '.git'))).toBe(true)
     const row = taskRow(page)
     const accept = row.getByRole('button', { name: t('orchestrator.accept') })
-    await expect(accept).toBeVisible({ timeout: 30_000 })
+    await expect(accept).toBeVisible(TURN)
     const worktree = await worktreeOf(page)
 
     await writeFile(join(folder, 'notes.txt'), 'draft\n')
@@ -122,7 +121,6 @@ test('a folder without git gets git init, and uncommitted changes in main make A
 })
 
 test('quitting Moly while a task builds, then starting it again, carries the task on from the same step', async () => {
-  test.setTimeout(120_000)
   const launched = await launch((dir) => seedProject(dir, join(dir, 'notes-app')))
   const { app, page, dir } = launched
   const env = fixtureGitEnv(dir)
@@ -156,30 +154,25 @@ test('quitting Moly while a task builds, then starting it again, carries the tas
           app.evaluate(
             () => (globalThis as typeof globalThis & { quitTest: { quits: number } }).quitTest.quits
           ),
-        { timeout: 30_000 }
+        TURN
       )
       .toBe(1)
-    const child = app.process()
-    await app.evaluate(({ app }) => {
-      setImmediate(() => app.exit(0))
-    })
-    await expect.poll(() => child.exitCode, { timeout: 30_000 }).toBe(0)
+    await exitCopy(launched)
 
     relaunched = await launchApp({
       MOLY_USER_DATA: join(dir, 'user-data'),
-      MOLY_WORKTREE_ROOT: join(dir, 'worktrees'),
-      MOLY_AGENT_COMMAND: fakeAgentCommand()
+      MOLY_WORKTREE_ROOT: join(dir, 'worktrees')
     })
     const reopened = await relaunched.firstWindow()
     await openOrchestrator(reopened)
     await expect(
       taskRow(reopened, 'HOLD').getByRole('button', { name: t('orchestrator.accept') })
-    ).toBeVisible({ timeout: 30_000 })
+    ).toBeVisible(TURN)
     await expect(
       reopened.getByText(t('orchestrator.restart.builderStopped', { title: 'HOLD' }))
     ).toBeVisible()
   } finally {
-    if (relaunched) await quitCopy(relaunched)
+    if (relaunched) await quitCopy(relaunched, dir)
     await close(launched)
   }
 })

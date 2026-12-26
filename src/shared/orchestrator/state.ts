@@ -1,6 +1,7 @@
 import type { AgentKind, SessionCost, TicketRef } from '../types'
 import { defaultWhoBuilds, type Run, type WhoBuilds } from './builders'
 import type { Landed } from './landing'
+import type { MergeBatch } from './merge-batch'
 import type { MachineHold } from '../core-budget'
 import type { MacLimit } from '../task-limit'
 import type { MeasuredStep, RanStage } from './test-progress'
@@ -455,6 +456,10 @@ export interface OrchestratorTask extends TaskPlan {
   // When it became ready, which orders the merge queue; only while ready, or while it settles a
   // merge conflict, so it keeps its place in the queue.
   readyAt?: string
+  // Only while ready after it passed its tests again on the target it took in, so the merge queue
+  // takes it first. Another merge makes the result stale and clears it; main moving by other means
+  // is caught when merging, which takes the target in again.
+  retestPassed?: true
   // Failed merges since it was planned, last merged or the author last retried it, the branch the
   // last one was into, and how it failed: a conflict, or tests that taking the branch in broke.
   mergeAttempts?: { count: number; target: string; failure: MergeFailure }
@@ -464,6 +469,8 @@ export interface OrchestratorTask extends TaskPlan {
   acceptAskedAt?: string
   // Handed to the orchestrator, not planned by it: built with no changes, it skips the checks.
   handedOver?: true
+  // Handed over as already built: once set up it goes to its checks, not to its builder.
+  asBuilt?: true
 }
 
 export interface OrchestratorQuestion {
@@ -646,6 +653,8 @@ export interface OrchestratorState {
   // Each test step's last finished run, so the next one can tell its total and time left.
   testHistory: MeasuredStep[]
   sent: SentGroup[]
+  // Only while ready tasks are tested together before they land on main as one group.
+  mergeBatch?: MergeBatch
   log: OrchestratorEvent[]
   archive: EventArchive
   settings: OrchestratorSettings
@@ -728,7 +737,7 @@ export type OrchestratorEvent = { at: string } & (
   | { type: 'plan-failed'; goalId: string; reason: PlanFailure }
   // The plan is used: on its own on full autopilot once its check passed, or by the author's Approve.
   | { type: 'tasks-planned'; goalId: string; tasks: PlannedTask[]; plainSummary?: PlanSummary }
-  | { type: 'task-started'; taskId: string; molyTaskId: string; handedOver?: true }
+  | { type: 'task-started'; taskId: string; molyTaskId: string; handedOver?: true; asBuilt?: true }
   | {
       type: 'task-step-reached'
       taskId: string
@@ -750,7 +759,8 @@ export type OrchestratorEvent = { at: string } & (
   | { type: 'task-room-wait'; taskId: string; hold: MachineHold | null }
   | { type: 'task-checks-reopened'; taskId: string }
   | { type: 'task-tests-ran'; taskId: string; ran: TaskTestsRan }
-  | { type: 'task-set-up'; taskId: string; lockfileHash: string }
+  // Without a hash the project has nothing to set up any more.
+  | { type: 'task-set-up'; taskId: string; lockfileHash?: string }
   // `stuck`: it was the task's last round.
   | { type: 'task-round-failed'; taskId: string; stuck?: true; failure?: RoundFailure }
   // Try once more: a stuck task carries on, with one more round when it ran out of them.
@@ -781,6 +791,14 @@ export type OrchestratorEvent = { at: string } & (
   | { type: 'task-merge-conflict'; taskId: string; target: string; commit?: string }
   // At the head of the merge queue it took in the target cleanly, so its tests run again before it merges.
   | { type: 'task-updated-for-merge'; taskId: string; target: string }
+  // Ready tasks, in the order they land, are tested together on a copy of target made from base.
+  | { type: 'merge-batch-started'; taskIds: string[]; target: string; base: string }
+  // The batch failed: its first half is tested now, the second after it landed.
+  | { type: 'merge-batch-split' }
+  // Every task of the batch is in the target, now at base; the next half, if any, is tested.
+  | { type: 'merge-batch-landed'; base: string }
+  // The batch, and the halves it still held back, is given up; its tasks queue as before.
+  | { type: 'merge-batch-dropped' }
   // Accept or merging on its own pushed the task and opened its pull request, or took one already open.
   | { type: 'task-pull-opened'; taskId: string; pull: TaskPull }
   // The builder's fixes passed the tests and were pushed to the pull request.

@@ -4,8 +4,16 @@ import { expect, test, type ElectronApplication } from '@playwright/test'
 import type { BaseWindow, MessageBoxOptions } from 'electron'
 import { plural, t } from '../src/renderer/src/strings/t'
 import type { AppState } from '../src/shared/types'
-import { close, launch, launchApp, quitCopy, waitForAgentStart, watchReplies } from './launch'
-import { fakeAgentCommand } from '../tests/fixtures/fake-agent-command'
+import {
+  close,
+  exitCopy,
+  launch,
+  launchApp,
+  quitCopy,
+  waitForAgentStart,
+  watchReplies,
+  TURN
+} from './launch'
 
 test('soft restart closes an unfinished progress render without an error dialog', async () => {
   const launched = await launch()
@@ -63,17 +71,15 @@ test('soft restart closes an unfinished progress render without an error dialog'
       code: 'ENOENT'
     })
   } finally {
-    const child = app.process()
-    await app.evaluate(({ app }) => {
-      setImmediate(() => app.exit(0))
-    })
-    await expect.poll(() => child.exitCode, { timeout: 30_000 }).toBe(0)
-    await close(launched)
+    try {
+      await exitCopy(launched)
+    } finally {
+      await close(launched)
+    }
   }
 })
 
 test('soft quit stops the work without relaunching, and the next launch offers it until Resume all', async () => {
-  test.setTimeout(90_000)
   const launched = await launch()
   const { app, page, dir } = launched
   let relaunched: ElectronApplication | undefined
@@ -124,7 +130,7 @@ test('soft quit stops the work without relaunching, and the next launch offers i
               BrowserWindow.getAllWindows().some((window) => window.getTitle() === title),
             title
           ),
-        { timeout: 30_000 }
+        TURN
       )
       .toBe(true)
     await app.evaluate(({ BrowserWindow }, title) => {
@@ -141,29 +147,24 @@ test('soft quit stops the work without relaunching, and the next launch offers i
             }
           ).quitTest
       )
-    await expect.poll(async () => (await outcome()).quits, { timeout: 30_000 }).toBe(1)
+    await expect.poll(async () => (await outcome()).quits, TURN).toBe(1)
     expect(await outcome()).toEqual({
       relaunches: 0,
       quits: 1,
       buttons: [t('quit.soft'), t('quit.now'), t('quit.cancel')]
     })
-    const child = app.process()
-    await app.evaluate(({ app }) => {
-      setImmediate(() => app.exit(0))
-    })
-    await expect.poll(() => child.exitCode, { timeout: 30_000 }).toBe(0)
+    await exitCopy(launched)
     const saved: AppState = JSON.parse(await readFile(join(dir, 'user-data/state.json'), 'utf8'))
     expect(saved.closedByQuit).toBe(true)
     expect(saved.sessions.find(({ id }) => id === sessionId)?.restartWork).toEqual([])
 
     relaunched = await launchApp({
       MOLY_USER_DATA: join(dir, 'user-data'),
-      MOLY_WORKTREE_ROOT: join(dir, 'worktrees'),
-      MOLY_AGENT_COMMAND: fakeAgentCommand()
+      MOLY_WORKTREE_ROOT: join(dir, 'worktrees')
     })
     const reopened = await relaunched.firstWindow()
     const offer = reopened.getByRole('status').filter({ hasText: plural('quitOffer.stopped', 1) })
-    await expect(offer).toBeVisible({ timeout: 30_000 })
+    await expect(offer).toBeVisible(TURN)
     const held = await reopened.evaluate(async (id) => {
       const state = await window.moly.getState()
       return {
@@ -197,11 +198,11 @@ test('soft quit stops the work without relaunching, and the next launch offers i
               status: session?.status
             }
           }, sessionId),
-        { timeout: 30_000 }
+        TURN
       )
       .toEqual({ waiting: undefined, prompts: 0, status: 'idle' })
   } finally {
-    if (relaunched) await quitCopy(relaunched)
+    if (relaunched) await quitCopy(relaunched, dir)
     await close(launched)
   }
 })

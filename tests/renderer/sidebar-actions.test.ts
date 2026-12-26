@@ -45,6 +45,7 @@ state.projects = ['first', 'second'].map((id) => ({
   name: id,
   slug: id,
   repoPath: `/work/${id}`,
+  secrets: [],
   overrides: {}
 }))
 // The sidebar lists projects for a space; on the Board it shows the Board menu instead.
@@ -114,10 +115,10 @@ it('keeps collapsed settings below and outside the flexible scrolling project li
 it('keeps the expanded settings footer outside the project scroller', () => {
   const { container } = render(createElement(Sidebar, { state }))
   const footer = button(container, t('settings.title')).parentElement
-  const list = button(container, 'first').closest('.overflow-auto')
+  const list = button(container, 'first').closest('.overflow-y-auto')
   expect(footer?.parentElement).toBe(list?.parentElement)
   expect(list?.contains(footer)).toBe(false)
-  expect(footer?.closest('.overflow-auto')).toBeNull()
+  expect(footer?.closest('.overflow-y-auto')).toBeNull()
 })
 
 it.each(state.projects)(
@@ -305,7 +306,7 @@ it('shows the agent as its logo beside the session name', () => {
 it('the space menu offers Delete space…, which opens the delete dialog for that space', async () => {
   const next = structuredClone(state)
   next.spaces.push({ ...structuredClone(next.spaces[0]), id: 'work', name: 'Work', slug: 'work' })
-  const deletionPreview = vi.fn(async () => ({ losses: [], missingRepos: [] }))
+  const deletionPreview = vi.fn(async () => ({ losses: [], missingRepos: [], fingerprint: 'seen' }))
   mockMoly({ deletionPreview })
   useMoly.setState({ state: next })
   const { container } = render(createElement(Sidebar, { state: next }))

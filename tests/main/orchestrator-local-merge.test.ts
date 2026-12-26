@@ -1,11 +1,23 @@
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  utimes,
+  writeFile
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   commitsBetween,
+  discardWorktreeAndBranch,
   heldTips,
+  landBatch,
   mergeIntoFolder,
   mergeIntoReady,
   mergeFiles,
@@ -14,7 +26,10 @@ import {
   readUndoFacts,
   readyStart,
   rebuildReady,
-  takeOut
+  stackBatch,
+  takeOut,
+  type BatchLanding,
+  type TipTask
 } from '../../src/main/orchestrator/local-merge'
 import { dayOf } from '../../src/shared/day'
 import { READY_BRANCH } from '../../src/shared/orchestrator/landing'
@@ -63,6 +78,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   await rm(root, { recursive: true, force: true })
 })
 
@@ -355,6 +371,15 @@ it('reads what an undo needs: the branch, main now, and whether the merge is sti
   })
 })
 
+// A task's worktree is refused while the project's index is locked, so a read must not take that lock.
+it('reads the project folder without writing its index', async () => {
+  const merge = await merged()
+  await utimes(join(repo, 'README.md'), DAY, DAY)
+  const index = await readFile(join(repo, '.git/index'))
+  await readUndoFacts(repo, merge, env)
+  expect(await readFile(join(repo, '.git/index'))).toEqual(index)
+})
+
 it('restores main to its commit before the merge and keeps the work on the branch', async () => {
   const merge = await merged()
   expect(await takeOut(repo, merge, 'restore', env)).toBe(true)
@@ -411,6 +436,67 @@ describe('reading what a branch carries', () => {
 
   it('lists nothing in a clean worktree', async () => {
     expect(await work()).toMatchObject({ uncommitted: [] })
+  })
+})
+
+describe('throwing a task away', () => {
+  const branch = 'add-hello'
+  let worktreePath: string
+  const discard = (): Promise<void> => discardWorktreeAndBranch(repo, { branch, worktreePath }, env)
+  const branches = (): Promise<string> => runGit(env, repo, 'branch', '--list', branch)
+
+  beforeEach(async () => {
+    vi.stubEnv('MOLY_WORKTREE_ROOT', join(root, 'worktrees'))
+    worktreePath = join(root, 'worktrees', 'space', 'project', branch)
+    await runGit(env, repo, 'worktree', 'add', '-q', '-b', branch, worktreePath)
+    await writeFile(join(worktreePath, 'draft.txt'), 'draft\n')
+  })
+
+  it.each([
+    [
+      'has forgotten',
+      async () => {
+        await runGit(env, repo, 'worktree', 'remove', '--force', worktreePath)
+        await mkdir(worktreePath)
+      }
+    ],
+    ['still lists', () => rm(join(worktreePath, '.git'))],
+    [
+      'takes for a part of the repository around it',
+      async () => {
+        await rm(join(worktreePath, '.git'))
+        await runGit(env, root, 'init', '-q')
+      }
+    ]
+  ])('deletes what is left of a worktree git %s', async (_, cutShort) => {
+    await cutShort()
+    await writeFile(join(worktreePath, 'late.txt'), 'late\n')
+    await discard()
+    expect(existsSync(worktreePath)).toBe(false)
+    expect(await branches()).toBe('')
+  })
+
+  it('leaves a worktree that is locked, and a folder where Moly makes none', async () => {
+    await runGit(env, repo, 'worktree', 'lock', worktreePath)
+    await expect(discard()).rejects.toThrow()
+    expect(existsSync(join(worktreePath, 'draft.txt'))).toBe(true)
+
+    worktreePath = join(root, 'worktrees', 'space')
+    await expect(discard()).rejects.toThrow()
+    vi.stubEnv('MOLY_WORKTREE_ROOT', join(root, 'none'))
+    await expect(discard()).rejects.toThrow(t('errors.gitFailed'))
+    expect(existsSync(worktreePath)).toBe(true)
+    expect(await branches()).not.toBe('')
+  })
+
+  it('leaves the worktree of another project', async () => {
+    const other = join(root, 'other')
+    await runGit(env, root, 'init', '-q', '-b', 'main', other)
+    await commit(other, 'README.md', 'other\n', 'Initial')
+    worktreePath = join(root, 'worktrees', 'space', 'other', 'theirs')
+    await runGit(env, other, 'worktree', 'add', '-q', worktreePath)
+    await expect(discard()).rejects.toThrow()
+    expect(existsSync(join(worktreePath, 'README.md'))).toBe(true)
   })
 })
 
@@ -653,5 +739,151 @@ describe('building a pull request from task tips', () => {
       conflict: 'a'
     })
     expect(await runGit(env, repo, 'worktree', 'list', '--porcelain')).not.toContain('moly-ready')
+  })
+})
+
+describe('stacking and landing a batch', () => {
+  async function batch(): Promise<{ main: string; tasks: TipTask[] }> {
+    const main = await runGit(env, repo, 'rev-parse', 'HEAD')
+    const tasks = []
+    for (const id of ['a', 'b']) {
+      await runGit(env, repo, 'switch', '-qc', id, main)
+      tasks.push({ id, branch: id, tip: await commit(repo, `${id}.txt`, `${id}\n`, `Add ${id}`) })
+    }
+    await runGit(env, repo, 'switch', '-q', 'main')
+    return { main, tasks }
+  }
+
+  async function stacked(): Promise<{ main: string; commit: string }> {
+    const { main, tasks } = await batch()
+    const stack = await stackBatch(repo, main, 'main', tasks, env, async () => undefined)
+    if (!('commit' in stack)) throw new Error('conflict')
+    return { main, commit: stack.commit }
+  }
+
+  const land = (target: string, targetTip: string, commitId: string): Promise<BatchLanding> =>
+    landBatch(repo, target, { targetTip, commit: commitId, branches: ['a', 'b'] }, env, noReport)
+
+  const worktrees = (): Promise<string> => runGit(env, repo, 'worktree', 'list', '--porcelain')
+
+  it('tests every task merged together, each its own merge, then removes the worktree', async () => {
+    const { main, tasks } = await batch()
+    const stack = await stackBatch(repo, main, 'main', tasks, env, async (cwd) => ({
+      files: (await readdir(cwd)).sort(),
+      listed: await worktrees()
+    }))
+    if (!('commit' in stack)) throw new Error('conflict')
+    expect(stack.tested.files).toEqual(['.git', 'README.md', 'a.txt', 'b.txt'])
+    expect(stack.tested.listed).toContain('moly-ready')
+    expect(stack.merges.map(({ taskId, before }) => [taskId, before])).toEqual([
+      ['a', main],
+      ['b', stack.merges[0].commit]
+    ])
+    expect(stack.merges[1].commit).toBe(stack.commit)
+    expect(await worktrees()).not.toContain('moly-ready')
+
+    expect(await land('main', main, stack.commit)).toEqual({ kind: 'landed' })
+    expect(await runGit(env, repo, 'rev-parse', 'HEAD')).toBe(stack.commit)
+    expect((await runGit(env, repo, 'log', '--merges', '--format=%s')).split('\n')).toEqual([
+      t('orchestrator.mergeMessage', { branch: 'b' }),
+      t('orchestrator.mergeMessage', { branch: 'a' })
+    ])
+    expect(await readFile(join(repo, 'b.txt'), 'utf8')).toBe('b\n')
+    expect(await runGit(env, repo, 'status', '--porcelain')).toBe('')
+  })
+
+  it('removes the worktree when the test fails', async () => {
+    const { main, tasks } = await batch()
+    await expect(
+      stackBatch(repo, main, 'main', tasks, env, async () => {
+        throw new Error('stopped')
+      })
+    ).rejects.toThrow('stopped')
+    expect(await worktrees()).not.toContain('moly-ready')
+  })
+
+  it('names the first task that conflicts and does not test', async () => {
+    const { main, tasks } = await batch()
+    await runGit(env, repo, 'switch', '-qc', 'c', main)
+    const c = await commit(repo, 'b.txt', 'other\n', 'Other b')
+    await runGit(env, repo, 'switch', '-q', 'main')
+    let tested = false
+    const all = [...tasks, { id: 'c', branch: 'c', tip: c }]
+    expect(
+      await stackBatch(repo, main, 'main', all, env, async () => {
+        tested = true
+      })
+    ).toEqual({ conflict: 'c' })
+    expect(tested).toBe(false)
+    expect(await worktrees()).not.toContain('moly-ready')
+  })
+
+  it('refuses to land once main moved, leaving it as it is', async () => {
+    const { main, commit: commitId } = await stacked()
+    const author = await commit(repo, 'author.txt', 'mine\n', 'Author work')
+    expect(await land('main', main, commitId)).toEqual({ kind: 'moved' })
+    expect(await runGit(env, repo, 'rev-parse', 'HEAD')).toBe(author)
+  })
+
+  it('refuses a project folder with uncommitted changes as a single merge does', async () => {
+    const { main, commit: commitId } = await stacked()
+    await writeFile(join(repo, 'README.md'), 'changed\n')
+    await expect(land('main', main, commitId)).rejects.toThrow(
+      t('orchestrator.acceptRefused.mainDirty')
+    )
+    expect(await runGit(env, repo, 'rev-parse', 'HEAD')).toBe(main)
+  })
+
+  it('names files outside git in the way, and lands over equal ones', async () => {
+    const { main, commit: commitId } = await stacked()
+    await writeFile(join(repo, 'a.txt'), 'a\n')
+    await writeFile(join(repo, 'b.txt'), 'mine\n')
+    expect(await land('main', main, commitId)).toEqual({ kind: 'in-the-way', differing: ['b.txt'] })
+    expect(await runGit(env, repo, 'rev-parse', 'HEAD')).toBe(main)
+    await rm(join(repo, 'b.txt'))
+    expect(await land('main', main, commitId)).toEqual({ kind: 'landed' })
+    expect(await runGit(env, repo, 'rev-parse', 'HEAD')).toBe(commitId)
+    expect(await runGit(env, repo, 'status', '--porcelain')).toBe('')
+  })
+
+  it('lands over a file the batch changes that was saved again unchanged', async () => {
+    const main = await runGit(env, repo, 'rev-parse', 'HEAD')
+    await runGit(env, repo, 'switch', '-qc', 'a')
+    const tip = await commit(repo, 'README.md', 'changed\n', 'Change README')
+    await runGit(env, repo, 'switch', '-q', 'main')
+    const task = { id: 'a', branch: 'a', tip }
+    const stack = await stackBatch(repo, main, 'main', [task], env, async () => undefined)
+    if (!('commit' in stack)) throw new Error('conflict')
+    await utimes(join(repo, 'README.md'), DAY, DAY)
+    const batch = { targetTip: main, commit: stack.commit, branches: ['a'] }
+    expect(await landBatch(repo, 'main', batch, env, noReport)).toEqual({ kind: 'landed' })
+    expect(await readFile(join(repo, 'README.md'), 'utf8')).toBe('changed\n')
+  })
+
+  describe('onto the ready-to-send branch', () => {
+    it('makes the branch when there was none', async () => {
+      const { main, commit: commitId } = await stacked()
+      expect(await land(READY_BRANCH, '', commitId)).toEqual({ kind: 'landed' })
+      expect(await runGit(env, repo, 'rev-parse', READY_BRANCH)).toBe(commitId)
+      expect(await runGit(env, repo, 'rev-parse', 'HEAD')).toBe(main)
+    })
+
+    it('moves from its own tip once GitHub took its work, not from the stacking base', async () => {
+      const sent = await runGit(env, repo, 'rev-parse', 'HEAD')
+      await runGit(env, repo, 'branch', READY_BRANCH, sent)
+      await commit(repo, 'github.txt', 'merged\n', 'Merged on GitHub')
+      const { commit: commitId } = await stacked()
+      expect(await land(READY_BRANCH, sent, commitId)).toEqual({ kind: 'landed' })
+      expect(await runGit(env, repo, 'rev-parse', READY_BRANCH)).toBe(commitId)
+    })
+
+    it('refuses once another task moved it, leaving it as it is', async () => {
+      const { main, commit: commitId } = await stacked()
+      await runGit(env, repo, 'branch', READY_BRANCH, main)
+      const other = await commit(repo, 'other.txt', 'other\n', 'Other task')
+      await runGit(env, repo, 'branch', '-f', READY_BRANCH, other)
+      expect(await land(READY_BRANCH, main, commitId)).toEqual({ kind: 'moved' })
+      expect(await runGit(env, repo, 'rev-parse', READY_BRANCH)).toBe(other)
+    })
   })
 })

@@ -1,6 +1,7 @@
 import { messageOf } from '../../shared/errors'
 import { MAX_ADOPT_BYTES } from '../../shared/numbers'
-import type { AgentKind, GoalSnapshot } from '../../shared/types'
+import type { ModelFamily } from '../../shared/model-family'
+import type { AgentKind, GoalSnapshot, LimitHit } from '../../shared/types'
 import { currentLanguage, plural, t, tAround } from './strings/t'
 
 const monthName = (month: number): string => t('date.months').split(' ')[month]
@@ -148,8 +149,13 @@ export function shortRef(ref: string): string {
   return ref.replace(/^refs\/(?:heads|remotes)\//, '')
 }
 
+// Intl writes the names of months and languages in lowercase in most languages.
+export function capitalized(name: string, language: string): string {
+  return name.charAt(0).toLocaleUpperCase(language) + name.slice(1)
+}
+
 export function clockTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString('en', {
+  return new Date(iso).toLocaleTimeString(currentLanguage(), {
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23'
@@ -166,6 +172,18 @@ export function dayClockTime(iso: string): string {
 
 function isSameDay(iso: string, now: Date): boolean {
   return new Date(iso).toDateString() === now.toDateString()
+}
+
+// A moment within the last few weeks: weekday, day, month and time.
+export function dayDateTime(iso: string): string {
+  return new Date(iso).toLocaleString(currentLanguage(), {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  })
 }
 
 export function resetTime(iso: string, now = new Date()): string {
@@ -201,4 +219,24 @@ export function sizeLabel(bytes: number): string {
     return t('size.mb', { count: mb < 10 ? mb.toFixed(1) : Math.round(mb) })
   }
   return t('size.gb', { count: (mb / 1000).toFixed(1) })
+}
+
+export function limitHitWindow({
+  window,
+  family
+}: {
+  window: LimitHit['window']
+  family?: ModelFamily | null
+}): string {
+  return family
+    ? t('limits.modelWeeklyLimit', { model: t(`limits.model.${family}`) })
+    : t(`limits.window.${window ?? 'usage'}`)
+}
+
+const REASON_MAX = 120
+
+// An installer's or updater's error can run to many lines; a row shows the first, cut at REASON_MAX.
+export function oneLine(reason: string): string {
+  const first = reason.trim().split(/\r?\n/, 1)[0]?.trim() ?? ''
+  return first.length > REASON_MAX ? `${first.slice(0, REASON_MAX - 1).trimEnd()}…` : first
 }

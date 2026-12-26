@@ -4,19 +4,13 @@ import type { KeysOf } from '../groups'
 export const orchestrator: Pick<Translation<'es'>, KeysOf<'orchestrator'>> = {
   localMerge: {
     locked: 'El trabajo de esta sesión se está fusionando en la carpeta local',
+    pulling: 'Los cambios nuevos de la carpeta local se están incorporando a esta rama',
     notOffered: 'Moly no lleva el trabajo de esta sesión a la carpeta local.',
+    askedToCommit: 'Se pidió a {sessions} hacer commit de los archivos aún no guardados en git.',
+    nothingToCommit: 'Ya no queda ningún archivo sin commit. Vuelve a intentar la fusión.',
     refused: {
-      mainDirty:
-        'La carpeta local tiene cambios sin guardar en git. Haz commit de ellos o guárdalos con stash y vuelve a fusionar. No se cambió nada.',
-      detached:
-        'La carpeta local no está en ninguna rama. Cámbiala a {target} y vuelve a fusionar. No se cambió nada.',
-      notOnTarget:
-        'La carpeta local está en {current}, no en {target}. Cámbiala a {target} y vuelve a fusionar. No se cambió nada.',
-      worktreeDirty:
-        'La sesión tiene cambios sin commit: {paths}. Pídele que haga commit y vuelve a fusionar. No se cambió nada.',
-      nothingToMerge: 'La rama {branch} no tiene commits que {target} no tenga ya',
-      untrackedDiffer:
-        'La carpeta local tiene archivos fuera de git que {branch} añade con otro contenido: {paths}. Muévelos o elimínalos y vuelve a fusionar. No se cambió nada.'
+      pullFailed:
+        'No se pudieron traer los cambios nuevos de {target} a {branch}: {reason}. No se fusionó nada en la carpeta local.'
     },
     undo: {
       none: 'Moly no ha fusionado este trabajo en la carpeta local, así que no hay nada que deshacer.',
@@ -55,16 +49,285 @@ export const orchestrator: Pick<Translation<'es'>, KeysOf<'orchestrator'>> = {
       inFolder: 'Este trabajo ya está en tu carpeta local.',
       undo: 'Deshacer',
       openFolder: 'Abrir carpeta',
-      unsaved:
-        'No fusionado: la carpeta local tiene cambios sin guardar en git. Haz commit de ellos o guárdalos con stash e inténtalo de nuevo. No se cambió nada.',
+      refused: {
+        unsaved: {
+          one: '{count} archivo de la carpeta local tiene cambios sin guardar en git, así que no se fusionó nada.',
+          many: '{count} archivos de la carpeta local tienen cambios sin guardar en git, así que no se fusionó nada.'
+        },
+        uncommitted: {
+          one: '{count} archivo aún no está guardado en git, así que no se fusionó nada.',
+          many: '{count} archivos aún no están guardados en git, así que no se fusionó nada.'
+        },
+        detached:
+          'La carpeta local no está en ninguna rama, así que no se fusionó nada. Cámbiala a {target} e inténtalo de nuevo.',
+        notOnTarget:
+          'La carpeta local está en {current}, no en {target}, así que no se fusionó nada. Cámbiala a {target} e inténtalo de nuevo.',
+        untrackedDiffer: {
+          one: '{count} archivo fuera de git en la carpeta local difiere de este trabajo, así que no se fusionó nada. Muévelo o elimínalo e inténtalo de nuevo.',
+          many: '{count} archivos fuera de git en la carpeta local difieren de este trabajo, así que no se fusionó nada. Muévelos o elimínalos e inténtalo de nuevo.'
+        }
+      },
+      waits: {
+        unsaved: {
+          one: '{count} archivo de la carpeta local tiene cambios sin guardar en git, así que no se fusionó nada. Se fusionará solo en cuanto se guarden los cambios.',
+          many: '{count} archivos de la carpeta local tienen cambios sin guardar en git, así que no se fusionó nada. Se fusionará solo en cuanto se guarden los cambios.'
+        },
+        uncommitted: {
+          one: '{count} archivo aún no está guardado en git, así que no se fusionó nada. Se fusionará solo en cuanto se guarde.',
+          many: '{count} archivos aún no están guardados en git, así que no se fusionó nada. Se fusionará solo en cuanto se guarden.'
+        },
+        detached:
+          'La carpeta local no está en ninguna rama, así que no se fusionó nada. Se fusionará solo en cuanto vuelva a {target}.',
+        notOnTarget:
+          'La carpeta local está en {current}, no en {target}, así que no se fusionó nada. Se fusionará solo en cuanto vuelva a {target}.',
+        untrackedDiffer: {
+          one: '{count} archivo fuera de git en la carpeta local difiere de este trabajo, así que no se fusionó nada. Se fusionará solo en cuanto se mueva o elimine.',
+          many: '{count} archivos fuera de git en la carpeta local difieren de este trabajo, así que no se fusionó nada. Se fusionará solo en cuanto se muevan o eliminen.'
+        }
+      },
       tryAgain: 'Reintentar',
       clash:
-        'No fusionado: este trabajo choca con cambios más recientes de la carpeta local. No se cambió nada.',
-      askFix: 'Pedir a la sesión que lo arregle',
+        'Tu carpeta cambió en los mismos lugares que este trabajo. La sesión no pudo combinarlos.',
+      fixIt: 'Arreglarlo',
+      askToCommit: 'Pedir que haga commit',
+      more: 'Más',
+      fileCount: { one: '{count} archivo', many: '{count} archivos' },
       given: 'Con el orquestador: número {place} en su cola de fusión.',
       openInOrchestrator: 'Abrir en el orquestador',
       files: 'Archivos',
+      showFiles: 'Mostrar archivos',
+      hideFiles: 'Ocultar archivos',
       savePatch: 'Guardar como parche'
+    },
+    fixing: {
+      text: 'Arreglando un conflicto con cambios más recientes',
+      stop: 'Detener'
+    }
+  },
+  compare: {
+    title: 'Comparación',
+    taskTitle: '{title} · {agent}',
+    held: 'Este trabajo aún se está comparando. Primero elige un resultado o recházalos todos.',
+    discarding: 'Este worktree se está eliminando',
+    remoteChanged:
+      'El remoto de este proyecto se añadió o se quitó desde que empezaron los agentes, así que elegir ahora hace otra cosa. Elige de nuevo para ver qué.',
+    notCompared: '{agent} no participa en esta comparación.',
+    notReady: '{agent} aún no tiene un resultado que usar.',
+    nothingToMerge:
+      '{agent} no hizo ningún commit que no esté ya en tu carpeta local, así que no hay nada que fusionar.',
+    nothingToKeep: '{agent} no cambió nada, así que no hay nada que conservar.',
+    decided: 'Ya decidiste esta comparación.',
+    undecided: 'Primero elige un resultado o recházalos todos.',
+    discardFailed: 'No se pudo eliminar el worktree de {agent}: {message}',
+    cutOff: 'Moly se cerró antes de poder arrancar este agente.',
+    overLimit:
+      'Tu límite es de {limit} cuentas por comparación. Deja fuera a un agente o súbelo en Ajustes › Comparar agentes.',
+    needsPreset:
+      'Tus ajustes piden un preajuste de revisión. Elige uno o cámbialo en Ajustes › Comparar agentes.',
+    noPresets:
+      'Tus ajustes piden un preajuste de revisión y todavía no hay ninguno. Crea uno en Skill Manager o cámbialo en Ajustes › Comparar agentes.',
+    start: {
+      agents: 'Comparar agentes',
+      about:
+        'Encarga el mismo trabajo a 2 o 3 agentes, cada uno en su propio worktree. Moly ejecuta las pruebas del proyecto en cada resultado y tú eliges cuál conservar.',
+      text: 'Qué construir',
+      textPlaceholder: 'Describe el trabajo. Todos los agentes reciben las mismas palabras.',
+      choose: 'Agentes (2 o 3)',
+      pickMore: 'Elige al menos 2 agentes para comparar.',
+      accounts: 'Cuentas',
+      accountOf: 'Cuenta para {agent}',
+      createsBranches: {
+        one: 'Crea {count} rama desde',
+        many: 'Crea {count} ramas desde'
+      },
+      uses: {
+        one: 'Usa {count} cuenta de tu límite de {limit}',
+        many: 'Usa {count} cuentas de tu límite de {limit}'
+      },
+      submit: { one: 'Iniciar {count} agente', many: 'Iniciar {count} agentes' }
+    },
+    settings: {
+      title: 'Comparar agentes',
+      lead: 'Encarga el mismo trabajo a 2 o 3 agentes y quédate con un resultado. Así empieza una comparación nueva.',
+      agents: 'Agentes que comparar',
+      agentsLine: 'Una comparación nueva empieza con estos. Elige 2 o 3.',
+      noAccount: '{agent} no tiene cuenta, así que la comparación empieza sin él.',
+      checks: 'Verificaciones',
+      preset: 'Preajuste de revisión',
+      presetLine: 'Una comparación nueva empieza con él. Edita los preajustes en Skill Manager.',
+      presetGone: 'El preajuste elegido aquí ya no existe. Elige otro.',
+      editPresets: 'Editar en Skill Manager',
+      needsPreset: 'Usar siempre un preajuste de revisión',
+      needsPresetLine:
+        'Una comparación solo empieza con un preajuste de revisión, así cada resultado muestra qué encontraron las verificaciones.',
+      noPresets: 'Todavía no hay preajustes de revisión. Crea primero uno en Skill Manager.',
+      usage: 'Uso',
+      maxAccounts: 'Cuentas que puede usar',
+      maxAccountsLine:
+        'Cada agente trabaja con su propia cuenta. Si cambiar a otra cuenta hiciera que la comparación pasara de este número, el agente espera a que se restablezca su límite.',
+      accounts: 'Tus cuentas ahora',
+      noAccounts: 'Aún no hay cuentas. Añádelas en Ajustes › Cuentas.'
+    },
+    comparing: { one: 'Comparando {count} agente', many: 'Comparando {count} agentes' },
+    ready: {
+      one: '{count} resultado listo para comparar',
+      many: '{count} resultados listos para comparar'
+    },
+    noneReady: 'Ningún agente terminó con un resultado que usar',
+    unfinished: 'Tu decisión aún se está aplicando',
+    results: 'Comparar resultados',
+    open: 'Abrir comparación',
+    menu: 'Acciones de la comparación {title}',
+    remove: 'Quitar de la lista',
+    state: {
+      starting: 'Arrancando',
+      running: 'Trabajando',
+      waiting: 'Te espera',
+      paused: 'En pausa',
+      finished: 'Terminado',
+      stopped: 'Detenido',
+      failed: 'Falló',
+      removed: 'Eliminado',
+      merged: 'Fusionado',
+      undone: 'Fusión deshecha',
+      kept: 'Conservado',
+      discarded: 'Descartado'
+    },
+    page: {
+      intro:
+        'Los agentes hacen el mismo trabajo, cada uno en su propio worktree. Lee qué hizo cada uno y elige cuál conservar.',
+      rejectAll: 'Rechazar todos',
+      workedFor: 'trabajó {time}',
+      account: 'con {account}',
+      report: 'Qué dice {agent} que hizo',
+      noReport: '{agent} no dejó un mensaje final.',
+      notDone: '{agent} aún no ha terminado.',
+      whyFailed: 'Por qué se detuvo',
+      notStarted: 'Moly no pudo arrancar este agente',
+      openChat: 'Abrir chat',
+      tryIt: 'Probarlo',
+      use: 'Usar este',
+      stillWorking: 'Podrás usar este resultado cuando {agent} haya trabajado en él y se detenga.',
+      deletedNote: 'El worktree, su rama y sus chats están eliminados.',
+      kept: 'Fusionado en tu carpeta local.',
+      undoneNote: 'La fusión se deshizo. El worktree y su rama siguen aquí.',
+      goesOn: 'Sigue como un worktree normal.',
+      undo: 'Deshacer esta fusión'
+    },
+    result: {
+      suggested: 'Sugerido',
+      why: {
+        only: '{agent} es el único con trabajo en commits que pasó una verificación y no falló ninguna. Tú decides.',
+        checks: '{agent} pasó más verificaciones. Tú decides.',
+        remarks:
+          '{agent} pasó tantas verificaciones como cualquier otro y dejó menos observaciones pendientes. Tú decides.'
+      },
+      changed: 'Qué cambió',
+      open: 'Qué queda pendiente',
+      saidBy: 'en palabras de {agent}',
+      openUnsaid: '{agent} no dijo qué dejó pendiente.',
+      files: { one: '{count} archivo cambiado', many: '{count} archivos cambiados' },
+      noFiles: 'Ningún commit cambia un archivo.',
+      moreFiles: { one: 'Mostrar {count} archivo más', many: 'Mostrar {count} archivos más' },
+      unlisted: { one: 'y {count} archivo más', many: 'y {count} archivos más' },
+      binary: 'no es texto',
+      uncommitted: {
+        one: '{count} archivo aún no está guardado en git.',
+        many: '{count} archivos aún no están guardados en git.'
+      },
+      checks: 'Verificaciones',
+      noReview: 'No se ejecutó ninguna verificación del preajuste.',
+      review: 'Verificación',
+      step: {
+        passed: 'Pasó',
+        'self-check': 'Verificó su propio trabajo',
+        skipped: 'Omitida',
+        waiting: 'Aún sin hacer'
+      },
+      stuck: 'Se detuvo antes de acabar',
+      remarks: 'Observaciones',
+      fixed: { one: '{count} corregida', many: '{count} corregidas' },
+      left: { one: '{count} pendiente', many: '{count} pendientes' },
+      tests: 'Pruebas',
+      testsPassed: { one: '{count} pasó', many: '{count} pasaron' },
+      testsFailed: 'Fallaron {failed} de {total}',
+      testsAllPassed: 'Pasaron',
+      testsBroken: 'Fallaron',
+      testsNext: 'Aún sin ejecutar',
+      runTests: 'Ejecutar las pruebas otra vez',
+      noTests: {
+        uncommitted: 'No se ejecutaron pruebas: no todo el trabajo está en commits.',
+        noCommand: 'No se ejecutaron pruebas: el proyecto no tiene un comando de pruebas.',
+        dependencies: 'No se ejecutaron pruebas: los paquetes del proyecto no están instalados.',
+        timedOut: 'Las pruebas no terminaron a tiempo.',
+        notStarted: 'No se pudieron iniciar las pruebas.',
+        unknown: 'No se ejecutaron pruebas.'
+      },
+      verdict: {
+        passed: { one: '{count} verificación pasó', many: '{count} verificaciones pasaron' },
+        failed: { one: '{count} verificación falló', many: '{count} verificaciones fallaron' },
+        left: { one: '{count} observación pendiente', many: '{count} observaciones pendientes' },
+        waiting: 'Verificaciones sin acabar'
+      }
+    },
+    refused: {
+      title: 'El trabajo de {agent} no se fusionó y no se eliminó nada.',
+      clash:
+        'Tu carpeta cambió en los mismos sitios que el trabajo de {agent}, así que git no puede combinarlos. Elige otro resultado o pide a {agent} en su chat que corrija el conflicto.',
+      inFolder: 'Tu carpeta local ya tiene el trabajo de {agent}.',
+      retry: 'Reintentar'
+    },
+    banner: {
+      merging: 'Fusionando el resultado de {agent}…',
+      discarding: 'Eliminando los worktrees que no conservaste…',
+      finish: 'Terminar de eliminar',
+      merged: 'El resultado de {agent} está fusionado en tu carpeta local.',
+      mergedNote:
+        'Los demás worktrees, sus ramas y sus chats están eliminados. Lo que informó cada agente se conserva aquí.',
+      asking: 'Pidiendo a {agent} que siga con su rama…',
+      kept: 'Conservaste el resultado de {agent}.',
+      undone: 'La fusión de {agent} se deshizo.',
+      undoneNote:
+        'Tu carpeta local está como antes. El worktree de {agent} sigue aquí; los resultados eliminados no vuelven.',
+      rejected: 'Rechazaste todos los resultados. No se fusionó nada.',
+      rejectedNote:
+        'Todos los worktrees, sus ramas y sus chats están eliminados. Lo que informó cada agente se conserva aquí.'
+    },
+    pick: {
+      title: '¿Fusionar el resultado de {agent}?',
+      merge: 'Moly fusiona la rama {branch} en tu carpeta local.',
+      deletes:
+        'Después elimina el worktree, la rama y los chats de todos los demás agentes ({agents}), incluidos los archivos sin commit. No vuelven, ni siquiera al deshacer la fusión.',
+      stops: 'Los agentes que siguen trabajando se detienen.',
+      refused: 'Si la fusión no se puede hacer, no se elimina nada.',
+      confirm: 'Fusionar el resultado de {agent}',
+      busy: 'Fusionando…'
+    },
+    keep: {
+      title: '¿Conservar el resultado de {agent}?',
+      manual:
+        'Moly conserva la rama {branch}. No se sube ni se fusiona nada; eso queda en tus manos.',
+      pr: 'Moly conserva la rama {branch} y pide a {agent} que la suba y abra un pull request.',
+      'pr-auto':
+        'Moly conserva la rama {branch} y pide a {agent} que la suba, abra un pull request y lo fusione cuando pasen sus verificaciones.',
+      direct:
+        'Moly conserva la rama {branch} y pide a {agent} que la fusione en la rama principal del proyecto y la suba.',
+      deletes:
+        'Moly elimina el worktree, la rama y los chats de todos los demás agentes ({agents}), incluidos los archivos sin commit. No vuelven.',
+      confirm: 'Conservar el resultado de {agent}',
+      busy: 'Conservando…'
+    },
+    reject: {
+      title: '¿Rechazar todos los resultados?',
+      body: 'No se fusiona nada. Moly elimina todos los worktrees, ramas y chats de esta comparación, incluidos los archivos sin commit. Esto no se puede deshacer.',
+      confirm: 'Rechazar todos',
+      busy: 'Eliminando…'
+    },
+    undo: {
+      title: '¿Deshacer la fusión de {agent}?',
+      body: 'Moly deja tu carpeta local como estaba antes de la fusión. El worktree de {agent} se queda. Los resultados que no conservaste se eliminaron y no vuelven.',
+      confirm: 'Deshacer esta fusión',
+      busy: 'Deshaciendo…'
     }
   },
   startGate: {
@@ -96,7 +359,31 @@ export const orchestrator: Pick<Translation<'es'>, KeysOf<'orchestrator'>> = {
     firstRunTitle: 'Añade un proyecto para empezar',
     firstRunBody:
       'Elige una carpeta de tu Mac y dile a un agente qué construir. Todo lo que te necesite aparecerá aquí.',
-    addProjectFolder: 'Añadir carpeta de proyecto'
+    addProjectFolder: 'Añadir carpeta de proyecto',
+    bulk: {
+      answers: 'Se tomará como la respuesta',
+      pick: 'Elegir «{name}» en «{worktree}» para responder a varias sesiones a la vez',
+      cannotPick: '«{name}» en «{worktree}» no se puede elegir: {reason}',
+      replyTo: { one: 'Responder a {count} sesión', many: 'Responder a {count} sesiones' },
+      clear: 'Borrar',
+      clearKey: 'Esc borra',
+      failure: 'No enviado a «{name}»: {message}',
+      to: { one: 'Para {count} sesión', many: 'Para {count} sesiones' },
+      message: 'Responder a todas las sesiones',
+      placeholder: 'Escribe una respuesta para todas las sesiones de arriba',
+      send: 'Enviar',
+      sending: 'Enviando…',
+      sendKey: 'Enter envía · Shift+Enter añade una línea',
+      remove: 'Quitar «{name}» en «{worktree}»',
+      partial:
+        'Enviado a {sent} de {total}. No se envió a las sesiones de abajo; tu texto se conserva.',
+      reason: {
+        gone: 'Ya no está disponible',
+        removing: 'Se está eliminando',
+        checker: 'Hace una revisión para otra sesión',
+        led: 'La dirige el orquestador'
+      }
+    }
   },
   needsYou: {
     allowKey: 'Y',
@@ -294,9 +581,13 @@ export const orchestrator: Pick<Translation<'es'>, KeysOf<'orchestrator'>> = {
       waitsUntil: 'Espera · sigue a las {time}',
       waitsConnection: 'Espera · a la conexión',
       waitsForSlot: 'Espera un hueco libre',
+      inMergeQueue: 'Lista · en la cola de fusión (n.º {place})',
+      readyAfter: 'Lista · espera a que se fusione {titles}',
       mergesOnItsOwn: 'Lista · se fusiona sola',
-      mergesNext: 'Se fusiona ahora · las demás esperan',
-      waitsForMerge: 'Espera a que se fusione {title}',
+      testedTogether: {
+        one: 'Lista · en la cola de fusión · se prueba junto con {count} más',
+        many: 'Lista · en la cola de fusión · se prueba junto con {count} más'
+      },
       doneAt: '{at} · se va {leaves}',
       answer: 'Responder',
       decide: 'Decidir'
@@ -405,6 +696,11 @@ export const orchestrator: Pick<Translation<'es'>, KeysOf<'orchestrator'>> = {
       agent: 'Agente',
       agentNotStarted: 'sin iniciar',
       waitsFor: 'Espera',
+      inMergeQueue: 'En la cola de fusión (n.º {place})',
+      testedTogether: {
+        one: 'En la cola de fusión · se prueba junto con {count} más',
+        many: 'En la cola de fusión · se prueba junto con {count} más'
+      },
       waits: {
         nothing: 'Nada',
         answer: 'Tu respuesta',
@@ -416,7 +712,6 @@ export const orchestrator: Pick<Translation<'es'>, KeysOf<'orchestrator'>> = {
         connection: 'La conexión; lo reintenta sola',
         after: '{titles}: hasta estar {where}',
         afterFirst: '{titles}: terminar antes',
-        merge: 'Que se fusione {title}',
         slotAuto:
           'Hueco para otra tarea · Auto ejecuta una tarea por núcleo, hasta el 90% de los núcleos de este equipo',
         slot: 'Un hueco libre · {count} a la vez',
@@ -447,7 +742,7 @@ export const orchestrator: Pick<Translation<'es'>, KeysOf<'orchestrator'>> = {
       openSession: 'Abrir sesión',
       fullRunFix: 'Todas las pruebas fallaron en main, así que abrí una tarea para corregirlas',
       update: {
-        prepared: 'Actualización lista: Moly Lab compiló {commit} y comprobó que se abre',
+        prepared: 'Actualización lista: Moly compiló {commit} y comprobó que se abre',
         noGreenRun: 'Sin actualización: aún no ha pasado ninguna ejecución por lotes',
         notPrepared: {
           'red-run': 'Sin actualización: la última ejecución por lotes, en {commit}, falló',
@@ -885,11 +1180,11 @@ export const orchestrator: Pick<Translation<'es'>, KeysOf<'orchestrator'>> = {
         'Da a este proyecto un comando de pruebas, el script test en package.json y una primera prueba que pase, para que cada tarea se verifique antes de terminarla.'
     },
     repoInitialized:
-      'La carpeta del proyecto no era un repositorio git, así que Moly Lab ejecutó git init en ella',
+      'La carpeta del proyecto no era un repositorio git, así que Moly ejecutó git init en ella',
     update: {
       worktreeFailed:
         'No se pudo hacer una copia temporal del proyecto para la actualización: {reason}',
-      noApp: 'El empaquetado terminó sin dejar la app en {path}',
+      noApp: 'El empaquetado terminó sin dejar exactamente una app en {path}',
       packageTimedOut:
         'El empaquetado no terminó y se detuvo. Si macOS preguntó si codesign puede usar la clave de Developer ID, elige «Permitir siempre», o en Acceso a Llaveros abre Obtener información de la clave > Control de acceso y añade /usr/bin/codesign',
       copyFailed: 'No se pudo copiar la app empaquetada a la carpeta de actualizaciones: {reason}',
@@ -906,48 +1201,51 @@ export const orchestrator: Pick<Translation<'es'>, KeysOf<'orchestrator'>> = {
           'restore-app': 'Devolviendo la versión anterior',
           clean: 'Quitando lo que dejó la actualización'
         },
+        noReason: 'No se guardó el motivo.',
         stepFailed: 'Falló el paso “{step}”: {reason}',
         noWindow: 'La nueva versión no abrió su ventana en {seconds} segundos.',
         quit: 'La nueva versión se cerró antes de abrir su ventana ({detail}).',
         couldNotStart: 'No se pudo iniciar la nueva versión: {reason}',
         rolledBack:
-          'Moly Lab no instaló la actualización a {commit} y restauró la versión anterior y su estado. {reason}',
+          'Moly no instaló la actualización a {commit} y restauró la versión anterior y su estado. {reason}',
         wentBack:
-          'Moly Lab volvió a la versión anterior a la actualización a {commit}, con el estado de antes de esa actualización.',
+          'Moly volvió a la versión anterior a la actualización a {commit}, con el estado de antes de esa actualización.',
         goBack: {
           menu: 'Volver a la versión anterior…',
           title: '¿Volver a la versión anterior a la actualización a {commit}?',
           detail:
-            'Moly Lab se reinicia con la versión anterior y la carpeta de estado copiada antes de esa actualización. Todo lo hecho desde la actualización se pierde: sesiones, tareas, chats y ajustes vuelven a como estaban.',
+            'Moly se reinicia con la versión anterior y la carpeta de estado copiada antes de esa actualización. Todo lo hecho desde la actualización se pierde: sesiones, tareas, chats y ajustes vuelven a como estaban.',
           confirm: 'Volver',
           cancel: 'Cancelar',
-          busy: 'Moly Lab ya se está cerrando o reiniciando, así que no volvió atrás. Elige de nuevo “Volver a la versión anterior” cuando esté abierto.',
+          busy: 'Moly ya se está cerrando o reiniciando, así que no volvió atrás. Elige de nuevo “Volver a la versión anterior” cuando esté abierta.',
           nothingKept:
-            'No se guarda ninguna versión anterior. Moly Lab solo guarda una después de instalar una actualización de sí mismo.'
+            'No se guarda ninguna versión anterior. Moly solo guarda una después de instalar una actualización de sí misma.'
         },
         stuck:
-          'Moly Lab no pudo terminar ni deshacer la actualización a {commit}: {reason}\n\nLa versión anterior, si sigue ahí, está en {previous} u oculta en {kept}; hay una copia de la carpeta de estado en {work}.',
+          'Moly no pudo terminar ni deshacer la actualización a {commit}: {reason}\n\nLa versión anterior, si sigue ahí, está en {previous} u oculta en {kept}; hay una copia de la carpeta de estado en {work}.',
         installing:
-          'Moly Lab está instalando una actualización y se volverá a abrir solo cuando termine.',
-        unreadable: 'Moly Lab no pudo leer el registro de la actualización en {path}.',
-        notStarted: 'Moly Lab no pudo iniciar el instalador de la actualización: {reason}',
+          'Moly está instalando una actualización y se volverá a abrir sola cuando termine.',
+        unreadable: 'Moly no pudo leer el registro de la actualización en {path}.',
+        notStarted: 'Moly no pudo iniciar el instalador de la actualización: {reason}',
         noProcess: 'el sistema no le dio un ID de proceso',
         noArguments:
           'El instalador de la actualización necesita la carpeta de trabajo y el ID de proceso de la app.',
         notSignedAlike:
-          'Moly Lab no instaló la actualización a {commit}: no está firmada como esta copia de Moly Lab, así que esta versión sigue en marcha.',
-        signatureUnread: 'Moly Lab no pudo leer la firma de {path}: {reason}',
-        noSigner: 'codesign no indica ningún firmante completo'
+          'Moly no instaló la actualización a {commit}: no está firmada como esta copia de Moly, así que esta versión sigue en marcha.',
+        signatureUnread: 'Moly no pudo leer la firma de {path}: {reason}',
+        noSigner: 'codesign no indica ningún firmante completo',
+        noUpdateApp: 'Moly no instaló la actualización: {folder} no contiene exactamente una app.',
+        nameTaken:
+          'Ya hay algo en {path}, donde va la nueva versión, así que Moly no instaló la actualización. Muévelo y la próxima actualización se instalará.'
       }
     },
     linear: {
       notMoved: 'Linear no movió {id} a su siguiente estado.',
       offline:
-        'No se puede conectar con Linear ahora, así que Moly Lab sigue con el trabajo que ya tiene.',
+        'No se puede conectar con Linear ahora, así que Moly sigue con el trabajo que ya tiene.',
       signedOut:
-        'Linear ya no acepta la clave de este espacio, así que Moly Lab sigue con el trabajo que ya tiene.',
-      failed:
-        'No se pudo leer Linear ({message}), así que Moly Lab sigue con el trabajo que ya tiene.'
+        'Linear ya no acepta la clave de este espacio, así que Moly sigue con el trabajo que ya tiene.',
+      failed: 'No se pudo leer Linear ({message}), así que Moly sigue con el trabajo que ya tiene.'
     },
     finished: {
       unread:
@@ -978,6 +1276,7 @@ export const orchestrator: Pick<Translation<'es'>, KeysOf<'orchestrator'>> = {
         many: '{count} tareas en marcha'
       },
       finished: '{count} terminadas',
+      opening: 'Abriendo…',
       ledBy: 'Lo dirige el orquestador de {project}',
       checks: '{word} · {done}/{total}',
       sessions: 'Sesiones de {task}',
@@ -1053,7 +1352,7 @@ export const orchestrator: Pick<Translation<'es'>, KeysOf<'orchestrator'>> = {
     planChecksFlowWrongKind:
       '“{name}” no es un preajuste de verificación de plan, así que no puede verificar planes',
     changesNotRead:
-      'Moly Lab no pudo leer los cambios de la tarea, así que la tarea está atascada: {message}',
+      'Moly no pudo leer los cambios de la tarea, así que la tarea está atascada: {message}',
     noHome: 'El worktree base del orquestador ya no existe',
     noBuilder: 'La tarea no tiene sesión de constructor',
     continueFailed: 'No se pudo continuar con “{title}”: {message}',
@@ -1154,6 +1453,8 @@ export const orchestrator: Pick<Translation<'es'>, KeysOf<'orchestrator'>> = {
       autopilot: 'Fusionada sola'
     },
     autoMergeWaits: '{title} espera la fusión automática: {reason}',
+    mergeBatchAlone:
+      'Moly no pudo probar y fusionar {titles} juntas, así que la siguiente tarea se fusiona sola: {reason}',
     acceptAskedRefused:
       'Pediste aceptar {title} cuando terminaran sus agentes, pero no se aceptó: {reason}',
     acceptAskedBackToChecks: 'volvió a sus comprobaciones. Acéptala de nuevo cuando esté lista',
@@ -1212,8 +1513,10 @@ export const orchestrator: Pick<Translation<'es'>, KeysOf<'orchestrator'>> = {
         '{title} necesita primero {dependency}, y {dependency} aún no ha terminado. No se cambió nada.',
       mergeFailed: 'No se pudo fusionar {branch} en {target}: {reason}. No se cambió nada.'
     },
+    batchFailed:
+      'Las tareas {branches} no se pudieron poner en {target}: {reason}. No se cambió nada.',
     asideNotAdded:
-      'La rama {branch} se fusionó, pero git no pudo volver a incorporar los archivos que estaban fuera de git: {reason}. Si la carpeta del proyecto los muestra como cambiados, añádelos con git add.',
+      'Fusión de {branch} hecha, pero git no pudo volver a incorporar los archivos que estaban fuera de git: {reason}. Si la carpeta del proyecto los muestra como cambiados, añádelos con git add.',
     asideNotPutBack:
       'No se pudieron devolver los archivos fuera de git apartados para fusionar {branch}: {reason}. Están en {path}.',
     inTheWay: {
@@ -1238,7 +1541,7 @@ export const orchestrator: Pick<Translation<'es'>, KeysOf<'orchestrator'>> = {
       done: 'Se fusionó {title}. Los archivos fuera de git que reemplazó están en {path}.'
     },
     readyCheckedOut:
-      'Una carpeta tiene la rama {branch} activa, así que Moly Lab no puede añadirle cambios. Cambia esa carpeta a otra rama e inténtalo de nuevo. No se cambió nada.',
+      'Una carpeta tiene la rama {branch} activa, así que Moly no puede añadirle cambios. Cambia esa carpeta a otra rama e inténtalo de nuevo. No se cambió nada.',
     cleanupFailed: 'La tarea está en {target}, pero no se pudo eliminar su worktree: {message}',
     noChangeNotRemoved:
       '{title} no necesitó cambios de código, pero no se pudo eliminar su worktree, así que sigue en Lista: {reason}',
@@ -1253,13 +1556,12 @@ export const orchestrator: Pick<Translation<'es'>, KeysOf<'orchestrator'>> = {
       sendBack: 'Devolver'
     },
     discardLocked: 'La tarea se está eliminando.',
-    leftoverUnread:
-      'Se conservó {title}: Moly Lab no pudo saber si tiene trabajo propio ({message}).',
+    leftoverUnread: 'Se conservó {title}: Moly no pudo saber si tiene trabajo propio ({message}).',
     discardFailed:
       'No se eliminó {title} y sigue como estaba: no se pudo eliminar su worktree o su rama ({message}). Inténtalo de nuevo.',
     pull: {
       ghFailed: 'gh falló: {reason}',
-      unreadable: 'gh respondió algo que Moly Lab no pudo leer: {output}',
+      unreadable: 'gh respondió algo que Moly no pudo leer: {output}',
       pushFailed: 'No se pudo subir {branch} a GitHub: {reason}',
       noGithub: 'GitHub ya no está conectado en este proyecto',
       behind:
@@ -1390,16 +1692,16 @@ export const orchestrator: Pick<Translation<'es'>, KeysOf<'orchestrator'>> = {
     selfUpdate: {
       title: 'Actualizaciones',
       ready: {
-        one: 'Actualización lista · {count} tarea',
-        many: 'Actualización lista · {count} tareas'
+        one: 'Moly {version} está lista · {count} tarea',
+        many: 'Moly {version} está lista · {count} tareas'
       },
-      update: 'Actualizar Moly Lab desde su propio proyecto',
+      update: 'Actualizar Moly desde su propio proyecto',
       updateLine: {
-        on: 'Moly Lab se instala y se reinicia con el trabajo que fusiona aquí.',
-        off: 'Moly Lab se queda como está instalado; lo actualizas tú.'
+        on: 'Moly prepara una actualización con el trabajo que fusiona aquí y ofrece reiniciar con ella. Si no eliges «Más tarde», se reinicia sola tras 15 minutos de calma.',
+        off: 'Moly se queda como está instalada; la actualizas tú.'
       },
       manualOnWindows:
-        'En Windows, Moly Lab no se actualiza solo. Para actualizarlo, ejecuta el nuevo instalador sobre esta versión; tus datos se conservan.'
+        'En Windows, Moly no se actualiza sola. Para actualizarla, ejecuta el nuevo instalador sobre esta versión; tus datos se conservan.'
     },
     pace: {
       title: 'Ritmo y seguridad',

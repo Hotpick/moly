@@ -376,6 +376,8 @@ export const skills: Pick<Translation<'fr'>, KeysOf<'skills'>> = {
     sourceFolder: 'Dossier sur ce Mac',
     sourceZip: 'Archive',
     choose: 'Choisir…',
+    chooseFolder: 'Dossier…',
+    chooseZip: 'Archive…',
     chooseSource: 'Choisissez un dossier ou une archive',
     find: 'Chercher des compétences',
     finding: 'Récupération… recherche de dossiers avec SKILL.md',
@@ -795,7 +797,7 @@ export const skills: Pick<Translation<'fr'>, KeysOf<'skills'>> = {
     fromLibrary: 'De la bibliothèque',
     notInLibrary: 'Absente de la bibliothèque',
     orphanChanged:
-      'La copie {name} dans {path} a changé. Vérifiez le dossier avant de la retirer ; Moly Lab ne l’écrasera pas.',
+      'La copie {name} dans {path} a changé. Vérifiez le dossier avant de la retirer ; Moly ne l’écrasera pas.',
     state: 'État',
     current: 'À jour',
     edited: 'Modifiée',
@@ -898,9 +900,9 @@ export const skills: Pick<Translation<'fr'>, KeysOf<'skills'>> = {
     folderLinked: '{path} est un lien, pas un dossier de compétence',
     folderNotDirectory: '{path} est un fichier, pas un dossier de compétence',
     indexInvalid:
-      'L’index des compétences {path} est endommagé. Corrigez-le ou retirez-le ; Moly Lab ne l’écrasera pas.',
+      'L’index des compétences {path} est endommagé. Corrigez-le ou retirez-le ; Moly ne l’écrasera pas.',
     indexNotFile:
-      'L’index des compétences {path} est un lien ou un dossier, pas un fichier ordinaire. Déplacez-le ou retirez-le ; Moly Lab ne l’écrasera pas.'
+      'L’index des compétences {path} est un lien ou un dossier, pas un fichier ordinaire. Déplacez-le ou retirez-le ; Moly ne l’écrasera pas.'
   },
   plugins: {
     title: 'Plugins',

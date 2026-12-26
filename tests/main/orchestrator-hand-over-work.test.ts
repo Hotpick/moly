@@ -33,6 +33,7 @@ beforeEach(async () => {
     name: 'Repo',
     slug: 'repo',
     repoPath: join(root, 'repo'),
+    secrets: [],
     overrides: {}
   })
   state.tasks.push(taskOf('w', { projectId: 'p', title: 'Dashboard', worktreePath: root }))
@@ -62,6 +63,7 @@ beforeEach(async () => {
     runTests: async () => ({ passed: true, code: 0, output: '' }),
     runFullRun: async () => ({ kind: 'passed' as const }),
     report: () => {},
+    log: () => {},
     dropLimitWait: () => {},
     skillFlows: async () => [],
     checks: {

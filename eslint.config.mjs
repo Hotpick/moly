@@ -17,14 +17,15 @@ const processImports = ['node:child_process', 'child_process'].map((name) => ({
 
 export default defineConfig(
   {
-    ignores: [
-      '**/out',
-      '**/test-results',
-      '**/playwright-report',
-      'tests/fixtures/source-map'
-    ]
+    ignores: ['**/out', '**/test-results', '**/playwright-report', 'tests/fixtures/source-map']
   },
   tseslint.configs.recommended,
+  {
+    rules: {
+      // An underscore prefix marks an argument a callback must accept but does not use.
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }]
+    }
+  },
   {
     files: ['**/*.{js,mjs}'],
     rules: {

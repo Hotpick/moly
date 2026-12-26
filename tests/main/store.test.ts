@@ -20,12 +20,14 @@ import {
 } from '../../src/main/store'
 import { rememberClipboardImage } from '../../src/shared/clipboard-image'
 import { parsePayload } from '../../src/main/ipc-payload'
+import { addProject, renameProject } from '../../src/main/spaces'
 import { stamped } from '../../src/main/written-by'
 import { DEFAULT_STRICT_LINKS } from '../../src/main/strict/strict-lists'
 import { EMPTY_IDENTITY } from '../../src/shared/types'
 import { t } from '../../src/renderer/src/strings/t'
 import { connect } from '../../src/main/outside-apps/connections'
 import type { AppState, Schedule, SessionGoal, SessionWork, Settings } from '../../src/shared/types'
+import { DEFAULT_COMPARE_SETTINGS } from '../../src/shared/comparison-limit'
 import { sessionOf, taskOf } from '../fixtures/session'
 
 describe('defaultState', () => {
@@ -189,6 +191,87 @@ describe('StateStore', () => {
     expect(state?.settings.notifications.scheduled).toBe(true)
   })
 
+  it('reads older state with nothing learned about CLI updates and keeping them up to date on', () => {
+    const older = defaultState() as Partial<AppState>
+    delete older.cliUpdates
+    const settings: Partial<Settings> = { ...older.settings }
+    delete settings.keepAgentsUpdated
+    const state = parseState(JSON.stringify({ ...older, settings }))
+    expect(state?.cliUpdates).toEqual(defaultState().cliUpdates)
+    expect(state?.settings.keepAgentsUpdated).toBe(true)
+    expect(parseState(JSON.stringify({ ...older, cliUpdates: { claude: {} } }))).toBeNull()
+  })
+
+  it('loads a star offer without shown scenes, and drops only the scenes it does not know', () => {
+    const load = (shown?: unknown): unknown =>
+      parseState(
+        JSON.stringify({
+          ...defaultState(),
+          githubStar: { starred: false, nextOfferAt: null, shown }
+        })
+      )?.githubStar.shown
+    expect(load()).toEqual([])
+    expect(load(['peek', 'from-a-newer-build', 'medal'])).toEqual(['peek', 'medal'])
+    expect(load([1])).toBeUndefined()
+  })
+
+  it('saves Later for a Moly update until Moly starts again', async () => {
+    const store = createStore(filePath)
+    store.update((state) => {
+      state.molyUpdateLater = 'bbbbbbb'
+    })
+    await store.flush()
+    expect(JSON.parse(readFileSync(filePath, 'utf8'))).toMatchObject({
+      molyUpdateLater: 'bbbbbbb'
+    })
+    const next = createStore(filePath)
+    expect(next.get().molyUpdateLater).toBeNull()
+    await next.flush()
+    expect(JSON.parse(readFileSync(filePath, 'utf8'))).toMatchObject({ molyUpdateLater: null })
+  })
+
+  it('reads a state saved before Later for Moly was kept', () => {
+    const older: Partial<AppState> = defaultState()
+    delete older.molyUpdateLater
+    expect(parseState(JSON.stringify(older))?.molyUpdateLater).toBeNull()
+  })
+
+  it('keeps the release that ran, and reads a state saved before it was kept', () => {
+    const load = (ranRelease?: unknown): AppState | null =>
+      parseState(JSON.stringify({ ...defaultState(), ranRelease }))
+    expect(load()?.ranRelease).toBeNull()
+    const saved = { version: '0.1.4', updatedFrom: '0.1.3' }
+    expect(load(saved)?.ranRelease).toEqual(saved)
+    expect(load({ version: '0.1.4' })).toBeNull()
+  })
+
+  it('reads CLI updates saved before the installed version, Later and untried were kept', () => {
+    const saved = {
+      checkedAt: '2026-12-23T07:37:00.000Z',
+      latest: '2.1.357',
+      updatedAt: null,
+      failure: null
+    }
+    const older = { ...defaultState(), cliUpdates: { claude: saved, codex: saved } }
+    const read = { ...saved, installed: null, later: null, untried: false }
+    expect(parseState(JSON.stringify(older))?.cliUpdates).toEqual({ claude: read, codex: read })
+    const broken = { claude: { ...saved, later: 1 }, codex: saved }
+    expect(parseState(JSON.stringify({ ...older, cliUpdates: broken }))).toBeNull()
+  })
+
+  it('reads a CLI failure saved before it told an update from a check as one of a check', () => {
+    const state = defaultState()
+    const failure = { at: '2026-12-23T07:37:00.000Z', reason: 'offline' }
+    const older = {
+      ...state,
+      cliUpdates: { ...state.cliUpdates, claude: { ...state.cliUpdates.claude, failure } }
+    }
+    expect(parseState(JSON.stringify(older))?.cliUpdates.claude.failure).toEqual({
+      ...failure,
+      duringUpdate: false
+    })
+  })
+
   it('persists a schedule and its runs across restarts', async () => {
     const store = createStore(filePath)
     const schedule: Schedule = {
@@ -269,6 +352,18 @@ describe('StateStore', () => {
     await Promise.allSettled(stores.splice(0).map((store) => store.flush()))
     vi.restoreAllMocks()
     rmSync(directory, { recursive: true, force: true })
+  })
+
+  it('keeps a renamed project name across a restart, tied to the same folder and slug', async () => {
+    const store = createStore(filePath)
+    store.update((state) => {
+      addProject(state, '/work/repo', state.spaces[0].id).id = 'p'
+      renameProject(state, 'p', 'Мой проект')
+    })
+    await store.flush()
+    expect(createStore(filePath).get().projects).toEqual([
+      expect.objectContaining({ id: 'p', name: 'Мой проект', slug: 'repo', repoPath: '/work/repo' })
+    ])
   })
 
   it('defaults clipboard screenshot offers on for older files and persists the switch across a restart', async () => {
@@ -739,6 +834,7 @@ describe('StateStore', () => {
           slug: 'p',
           repoPath: '/repo',
           spaceId: state.spaces[0].id,
+          secrets: [],
           overrides: { ...patch.projects?.[0] }
         }
       ]
@@ -774,6 +870,7 @@ describe('StateStore', () => {
         slug: 'p',
         repoPath: '/repo',
         spaceId: state.spaces[0].id,
+        secrets: [],
         overrides: { mcpOverlay: { enabled: ['env'], disabled: ['header'] } }
       })
     })
@@ -799,6 +896,7 @@ describe('StateStore', () => {
       name: 'Example',
       slug: 'example',
       repoPath: '/repos/example',
+      secrets: [],
       overrides: {}
     })
     state.tasks.push(taskOf('task', { projectId: 'project' }))
@@ -899,7 +997,7 @@ describe('StateStore', () => {
     state.sessions.push(sessionOf('session'))
     const raw = structuredClone(state)
     Reflect.deleteProperty(raw.settings, 'switching')
-    for (const key of ['spawnedBySessionId', 'pausedUntil', 'limitHit'])
+    for (const key of ['spawnedBySessionId', 'pausedUntil', 'limitHit', 'failedTurn'])
       Reflect.deleteProperty(raw.sessions[0], key)
     mkdirSync(join(directory, 'data'), { recursive: true })
     writeFileSync(filePath, JSON.stringify(raw))
@@ -955,10 +1053,27 @@ describe('StateStore', () => {
         error: 'limit'
       }
     ],
+    [
+      'session',
+      'limitHit',
+      {
+        family: 'gemini',
+        limitId: 'a',
+        window: null,
+        resetsAt: '2099-01-01',
+        estimated: false,
+        error: 'limit'
+      }
+    ],
     ['session', 'hasRunTurn', 'false'],
     ['settings', 'switching', 'yes'],
     ['settings', 'mergePolicy', 'unsafe'],
-    ['settings', 'newSessionSkillFlowId', 7]
+    ['settings', 'newSessionSkillFlowId', 7],
+    ['settings', 'compare', { ...DEFAULT_COMPARE_SETTINGS, agents: ['claude'] }],
+    ['settings', 'compare', { ...DEFAULT_COMPARE_SETTINGS, agents: ['claude', 'gemini'] }],
+    ['settings', 'compare', { ...DEFAULT_COMPARE_SETTINGS, needsPreset: 'no' }],
+    ['settings', 'compare', { ...DEFAULT_COMPARE_SETTINGS, skillFlowId: 7 }],
+    ['settings', 'compare', { ...DEFAULT_COMPARE_SETTINGS, maxAccounts: 9 }]
   ])('refuses malformed M3a %s.%s', (kind, key, value) => {
     const state = defaultState()
     state.sessions.push(sessionOf('session'))
@@ -970,12 +1085,23 @@ describe('StateStore', () => {
     expectRefused(filePath)
   })
 
-  it('scrubs adapter error text stored by earlier builds', () => {
+  it('starts comparisons with the preset of new sessions in a file from before their own settings', () => {
+    const state = defaultState()
+    state.settings.newSessionSkillFlowId = 'review'
+    Reflect.deleteProperty(state.settings, 'compare')
+    expect(normalizeState(state).settings.compare).toEqual({
+      ...DEFAULT_COMPARE_SETTINGS,
+      skillFlowId: 'review'
+    })
+  })
+
+  it('scrubs adapter error text and names the hit of a pause stored by earlier builds', () => {
     const state = defaultState()
     state.sessions.push(
       sessionOf('session', {
         limitHit: {
           limitId: 'a',
+          at: '2030-01-01T00:00:00.000Z',
           window: null,
           resetsAt: '2099-01-01',
           estimated: false,
@@ -983,15 +1109,39 @@ describe('StateStore', () => {
         }
       })
     )
+    Reflect.deleteProperty(state.sessions[0].limitHit ?? {}, 'at')
     mkdirSync(join(directory, 'data'), { recursive: true })
     writeFileSync(filePath, JSON.stringify(state))
     const loaded = createStore(filePath)
     expect(loaded.recoveredFrom).toBeNull()
     expect(loaded.get().sessions[0].limitHit).toMatchObject({
+      at: '2099-01-01',
       kind: 'exhausted',
       error: t('limitPause.exhausted')
     })
     expect(JSON.stringify(loaded.get())).not.toContain('secret-like-adapter-marker')
+  })
+
+  it('keeps the model family of a saved limit pause across a reload', () => {
+    const state = defaultState()
+    state.sessions.push(
+      sessionOf('session', {
+        limitHit: {
+          family: 'opus',
+          limitId: 'a',
+          at: '2030-01-01T00:00:00.000Z',
+          window: 'weekly',
+          resetsAt: '2099-01-01',
+          estimated: false,
+          error: 'limit'
+        }
+      })
+    )
+    mkdirSync(join(directory, 'data'), { recursive: true })
+    writeFileSync(filePath, JSON.stringify(state))
+    const loaded = createStore(filePath)
+    expect(loaded.recoveredFrom).toBeNull()
+    expect(loaded.get().sessions[0].limitHit?.family).toBe('opus')
   })
 
   it('preserves pauses, switching and inbox metadata across reload', async () => {
@@ -1005,6 +1155,7 @@ describe('StateStore', () => {
           pausedUntil: '2099-01-01',
           limitHit: {
             limitId: 'default:claude',
+            at: '2030-01-01T00:00:00.000Z',
             window: 'fiveHour',
             resetsAt: '2099-01-01',
             estimated: false,
@@ -1058,6 +1209,7 @@ describe('StateStore', () => {
       name: 'Example',
       slug: 'example',
       repoPath: '/repo',
+      secrets: [],
       overrides: { commitName: 'Project' }
     })
     state.sessions.push(sessionOf('session', { accountId: 'c1' }))
@@ -1156,6 +1308,7 @@ describe('StateStore', () => {
       name: 'Example',
       slug: 'example',
       repoPath: '/repo',
+      secrets: [],
       overrides: {}
     })
     Reflect.set(state.projects[0].overrides, 'localMerge', 'always')
@@ -1200,6 +1353,7 @@ describe('StateStore', () => {
           name: 'Example',
           slug: 'example',
           repoPath: '/repo',
+          secrets: [],
           overrides: {}
         })
         Reflect.set(state.projects[0].overrides, 'claudeAccountIds', 'c1')
@@ -1236,6 +1390,7 @@ describe('StateStore', () => {
       name: 'Example',
       slug: 'example',
       repoPath: '/repos/example',
+      secrets: [],
       overrides: {}
     }
     const updated = store.update((draft) => {
@@ -1245,7 +1400,7 @@ describe('StateStore', () => {
     expect(store.get()).toEqual(updated)
     await store.flush()
     expect(createStore(filePath).get()).toEqual(updated)
-    expect(readdirSync(join(directory, 'data'))).toEqual(['state.json'])
+    expect(readdirSync(join(directory, 'data'))).toEqual(['state.json', 'state.json.backup-1'])
     expect(statSync(filePath).mode & 0o777).toBe(0o600)
   })
 
@@ -1258,13 +1413,37 @@ describe('StateStore', () => {
     expect(store.recoveredFrom).toBeNull()
   })
 
-  it('loads a state without frontendTurns with none', () => {
+  it('loads a state without agentTurns with none', () => {
     const state = createStore(filePath).get()
-    Reflect.deleteProperty(state, 'frontendTurns')
+    Reflect.deleteProperty(state, 'agentTurns')
     writeFileSync(filePath, JSON.stringify(state))
     const store = createStore(filePath)
-    expect(store.get().frontendTurns).toEqual([])
+    expect(store.get().agentTurns).toEqual([])
     expect(store.recoveredFrom).toBeNull()
+  })
+
+  it('moves frontend turns, open ones included, to agentTurns marked as frontend work', () => {
+    const state = createStore(filePath).get()
+    Reflect.deleteProperty(state, 'agentTurns')
+    const open = { id: 'open', taskId: 'task', sessionId: 'front', before: 'b', endedAt: null }
+    const sealed = { ...open, id: 'sealed', endedAt: '2026-12-01T00:00:00.000Z' }
+    Reflect.set(state, 'frontendTurns', [sealed, open])
+    writeFileSync(filePath, JSON.stringify(state))
+    const store = createStore(filePath)
+    expect(store.get().agentTurns).toEqual([
+      { ...sealed, frontend: true, alongside: [], revertedTo: null, restore: null },
+      { ...open, frontend: true, alongside: [], revertedTo: null, restore: null }
+    ])
+    expect(store.get()).not.toHaveProperty('frontendTurns')
+    expect(store.recoveredFrom).toBeNull()
+  })
+
+  it('does not load an agent turn without its frontend mark', () => {
+    const state = createStore(filePath).get()
+    Reflect.set(state, 'agentTurns', [
+      { id: 'turn', taskId: 'task', sessionId: 'chat', before: null, alongside: [] }
+    ])
+    expect(parseState(JSON.stringify(state))).toBeNull()
   })
 
   it('loads legacy tabs and drops them on the next save', async () => {
@@ -1283,13 +1462,17 @@ describe('StateStore', () => {
     expect(JSON.parse(readFileSync(filePath, 'utf8')).settings).not.toHaveProperty('openTabs')
   })
 
-  it('moves a corrupt file aside and loads and writes defaults', () => {
+  it.each([null, {}, { kept: { media: [1] } }])('rejects a malformed recovery %j', (recovery) => {
+    expect(parseState(JSON.stringify({ ...defaultState(), recovery }))).toBeNull()
+  })
+
+  it('keeps a copy of a corrupt file and loads and writes defaults', () => {
     createStore(filePath)
     writeFileSync(filePath, '{oops')
     vi.spyOn(Date, 'now').mockReturnValue(1794096000000)
     const store = createStore(filePath)
     const state = store.get()
-    expect(state).toEqual({ ...defaultState(), spaces: state.spaces })
+    expect(state).toEqual({ ...defaultState(), spaces: state.spaces, recovery: { kept: {} } })
     expect(readFileSync(`${filePath}.corrupt-1794096000000`, 'utf8')).toBe('{oops')
     expect(JSON.parse(readFileSync(filePath, 'utf8'))).toEqual(stamped(state))
     expect(store.recoveredFrom).toBe(`${filePath}.corrupt-1794096000000`)
@@ -1516,14 +1699,16 @@ it('older prompts gain empty images and malformed stored image lists are refused
   }
 })
 
-it('loads tasks and settings saved before previews with null defaults', () => {
+it('loads tasks and settings saved before previews and sidebar resizing with their defaults', () => {
   const state = defaultState()
   state.tasks = [taskOf('old')]
   Reflect.deleteProperty(state.tasks[0], 'previewUrl')
   Reflect.deleteProperty(state.settings, 'previewWidth')
+  Reflect.deleteProperty(state.settings, 'sidebarWidth')
   const loaded = parseState(JSON.stringify(state))
   expect(loaded?.tasks[0]).not.toHaveProperty('previewUrl')
   expect(loaded?.settings.previewWidth).toBeNull()
+  expect(loaded?.settings.sidebarWidth).toBe(248)
 })
 
 it('loads settings saved before the lid choice as Sleep and refuses an unknown choice', () => {
@@ -1717,6 +1902,18 @@ it('validates optional queued compact kinds while loading older queues', () => {
   expect(parseState(JSON.stringify(raw))).toBeNull()
 })
 
+it('keeps a failed turn with its failed prompt and refuses a malformed one', () => {
+  const failedTurn = { id: 'f', action: 'resend' }
+  const prompt = { id: 'p', sessionId: 's', text: 'hi', createdAt: '', status: 'failed' }
+  const raw = { ...defaultState(), sessions: [sessionOf('s', {})], pendingPrompts: [prompt] }
+  Reflect.set(raw.sessions[0], 'failedTurn', failedTurn)
+  const parsed = parseState(JSON.stringify(raw))
+  expect(parsed?.sessions[0].failedTurn).toEqual(failedTurn)
+  expect(parsed?.pendingPrompts[0].status).toBe('failed')
+  Reflect.set(raw.sessions[0], 'failedTurn', { id: 'f', action: 'retry' })
+  expect(parseState(JSON.stringify(raw))).toBeNull()
+})
+
 it('round-trips retry exhaustion independently of operator waiting and accepts older sessions', () => {
   for (const recoveryExhausted of [undefined, false, true]) {
     const raw = {
@@ -1779,6 +1976,19 @@ it('loads legacy state without agent processes and defaults to an empty list', (
   const legacy = defaultState()
   Reflect.deleteProperty(legacy, 'agentProcesses')
   expect(parseState(JSON.stringify(legacy))?.agentProcesses).toEqual([])
+})
+
+it('accepts recorded outside processes and rejects a malformed or system one', () => {
+  const withOutside = (outside: unknown): string => {
+    const state = defaultState()
+    state.agentProcesses = [{ pid: 10, token: 'abc', outside: outside as never }]
+    return JSON.stringify(state)
+  }
+  const valid = [{ pid: 20, startedAt: 1_700_000_000_000 }]
+  expect(parseState(withOutside(valid))?.agentProcesses[0].outside).toEqual(valid)
+  for (const bad of [[{ pid: 1, startedAt: 5 }], [{ pid: 20 }], [{ pid: 20, startedAt: 0 }], 'x']) {
+    expect(parseState(withOutside(bad))).toBeNull()
+  }
 })
 
 it('keeps an account freeze across restart and rejects a malformed one', () => {
@@ -1863,11 +2073,13 @@ it('loads sessions saved without work items, keeps saved work items and refuses 
   const flagged: SessionWork = {
     ...work,
     landed: true,
+    flow: { name: 'Build flow', skills: ['review'], fresh: {} },
     items: [{ ...work.items[0], importantDeclined: 1, dismissed: true, forTicket: true }]
   }
   expect(parse(sessionOf('s', { work: flagged }))?.sessions[0].work).toEqual(flagged)
   for (const broken of [
     { ...work, landed: false },
+    { ...work, flow: { name: 'Build flow' } },
     { ...work, items: [{ ...work.items[0], importantDeclined: -1 }] },
     { ...work, items: [{ ...work.items[0], dismissed: false }] },
     { ...work, items: [{ ...work.items[0], forTicket: false }] },
@@ -1903,4 +2115,43 @@ it('keeps a flow whose checks run fresh and a checker role, and refuses malforme
     { checker: { ...checker, reminders: -1 } }
   ])
     expect(parse({ ...sessionOf('s'), ...broken })).toBeNull()
+})
+
+describe('project secrets', () => {
+  const withSecrets = (secrets?: unknown): string => {
+    const state = defaultState()
+    const project = {
+      id: 'p',
+      spaceId: state.spaces[0].id,
+      name: 'P',
+      slug: 'p',
+      repoPath: '/p',
+      overrides: {},
+      ...(secrets === undefined ? {} : { secrets })
+    }
+    return JSON.stringify({ ...state, projects: [project] })
+  }
+
+  it('gives a project saved before secrets an empty list and keeps saved names', () => {
+    expect(parseState(withSecrets())?.projects[0].secrets).toEqual([])
+    const secrets = [{ name: 'STRIPE_KEY', revision: 3 }]
+    expect(parseState(withSecrets(secrets))?.projects[0].secrets).toEqual(secrets)
+  })
+
+  it.each([
+    [[{ name: 'PATH', revision: 1 }]],
+    [[{ name: 'moly_token', revision: 1 }]],
+    [[{ name: 'BAD-NAME', revision: 1 }]],
+    [[{ name: 'KEY', revision: 0 }]],
+    [[{ name: 'KEY' }]],
+    [
+      [
+        { name: 'Key', revision: 1 },
+        { name: 'KEY', revision: 1 }
+      ]
+    ],
+    [{}]
+  ])('refuses a hand-edited state with secrets %j', (secrets) => {
+    expect(parseState(withSecrets(secrets))).toBeNull()
+  })
 })

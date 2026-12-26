@@ -25,10 +25,11 @@ import { emptyChecks, reportCheck, startWork } from '../../../src/main/work/work
 import { TESTS_ONLY_STEP } from '../../../src/shared/work-step'
 import { sessionOf } from '../../fixtures/session'
 import type { StateStore } from '../../../src/main/store'
-import { MAX_NUDGES } from '../../../src/main/work/nudge-policy'
+import { MAX_NUDGES } from '../../../src/shared/work-step-state'
 import { TASK_PLAN } from '../../fixtures/orchestrator'
-import { PROCESS_STATE_TIMEOUT_MS } from '../../fixtures/timeouts'
+import { PROCESS_STATE_TIMEOUT_MS } from '../../fixtures/timeouts.mts'
 import {
+  promptsTo,
   builder,
   builderCommits,
   built,
@@ -165,6 +166,7 @@ describe("a task's own tests", () => {
     let release = (): void => {}
     await commitPackage(repo, { scripts })
     await goal()
+    await vi.waitFor(() => expect(promptsTo('builder')).toHaveLength(1), GIT_STEP)
     if (busy) {
       const releases: (() => void)[] = []
       for (let i = 0; i < 3; i++) {
@@ -1023,7 +1025,7 @@ describe('the skill flow for checking tasks', () => {
     expect(task().status).toBe('running')
     const [item] = builder().work?.items ?? []
     item.state = 'stuck'
-    await work.itemStuck('builder')
+    await work.itemChanged('builder')
     expect(task()).toMatchObject({ step: 'checking', status: 'stuck', stop: { kind: 'other' } })
     expect(notice).toHaveBeenCalledWith('builder', t('orchestrator.checksStuck'))
   })
@@ -1037,7 +1039,7 @@ describe('the skill flow for checking tasks', () => {
     items.push({ ...items[0], id: 'W2', title: 'Second' })
     items[0].state = 'done'
     items[1].state = 'stuck'
-    await work.itemStuck('builder')
+    await work.itemChanged('builder')
     expect(task()).toMatchObject({ step: 'checking', status: 'stuck' })
   })
 
@@ -1048,7 +1050,7 @@ describe('the skill flow for checking tasks', () => {
     await work.onTurnEnd(turn())
     const [item] = builder().work?.items ?? []
     item.state = 'stuck'
-    await work.itemStuck('checker-alpha')
+    await work.itemChanged('checker-alpha')
     expect(task().status).toBe('running')
     orchestrators.dispatch('p', {
       type: 'task-stuck',
@@ -1057,7 +1059,7 @@ describe('the skill flow for checking tasks', () => {
       at: new Date().toISOString()
     })
     notice.mockClear()
-    await work.itemStuck('builder')
+    await work.itemChanged('builder')
     expect(notice).not.toHaveBeenCalled()
   })
 

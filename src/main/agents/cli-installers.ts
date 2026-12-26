@@ -84,9 +84,9 @@ export function installOutcome(
   }
 }
 
-export function lastLine(text: string): string | undefined {
+export function lastLine(text: string, skip?: RegExp): string | undefined {
   return text
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .findLast((line) => line !== '')
+    .findLast((line) => line !== '' && !skip?.test(line))
 }

@@ -10,6 +10,7 @@ import type {
 } from '../../shared/types'
 import { settingsScope } from './settings-scope'
 import { needsAccountSignIn } from './account-health'
+import type { ComparisonInput } from '../../shared/comparison'
 import { projectOfSession } from '../../shared/sessions'
 import { previewSessionIds } from '../../shared/session-preview'
 import {
@@ -30,19 +31,21 @@ import { lastOpenedSession, rememberOpenedSession } from '../../shared/selection
 import { textOf } from '../../shared/content'
 import { givenToAgents } from '../../shared/mcp-assignment'
 import { findDevServerUrl } from '../../shared/dev-url'
-import { pickOptionId } from '../../shared/permissions'
 import { hasWorkRunning, otherRunningSessions } from '../../shared/sessions'
 import type {
   AiAccount,
   QuickReplyState,
   AccountHealth,
   AccountKind,
+  AccountLoginOptions,
   AgentKind,
   AppState,
   CliInstallEvent,
+  CliUpdateStatus,
   BackgroundItem,
   ChatItem,
   CliCheck,
+  DeletionPreview,
   DeletionTarget,
   ConsoleWindow,
   LimitSnapshot,
@@ -68,6 +71,7 @@ import type {
   SettingsView,
   SwitchOffer,
   SpaceSwitchOffer,
+  StarOffer,
   Vendor
 } from '../../shared/types'
 import type { BatchInput, PinsState } from '../../shared/frontend-mode'
@@ -101,6 +105,7 @@ import {
   type TextRange
 } from '../../shared/image-chips'
 import { base64Bytes, MAX_IMAGES, messageImagesFit } from '../../shared/prompt-images'
+import { mergeRemovals, pasteClean, type Removed } from '../../shared/hidden-characters'
 import {
   draftImagesProblem,
   readPromptImage,
@@ -119,11 +124,6 @@ import {
   type BoardPageId,
   type BoardView
 } from './board-menu'
-
-export interface AccountLoginOptions {
-  label?: string
-  accountId?: string
-}
 
 // "starting" is the renderer's own wait for main to accept the start, and "cli-missing" a start main
 // refused because the agent's CLI is missing, which Install can fix; main reports the rest.
@@ -199,7 +199,7 @@ export async function moveSessions(sessions: Session[], account: AiAccount): Pro
 
 export type NewTaskRequest = { projectId: string | null; from?: 'ticket'; spaceId?: string }
 
-export type SettingsFocus = 'identity' | { accountId: string } | null
+export type SettingsFocus = 'identity' | 'self-check' | { accountId: string } | null
 
 interface SettingsLocation {
   settingsView: SettingsView | null
@@ -226,9 +226,31 @@ interface PendingReveal {
   loaded: boolean
 }
 
+// How the author answers the star question on screen. accountId is null until one is chosen.
+export interface StarAnswer {
+  accountId: string | null
+  busy: boolean
+  error: string | null
+  given: boolean
+}
+
+export const NO_STAR_ANSWER: StarAnswer = {
+  accountId: null,
+  busy: false,
+  error: null,
+  given: false
+}
+
 interface MolyStore {
+  // The GitHub star question not yet answered; here so it outlives a language remount.
+  starOffer: StarOffer | null
+  // The starOffer on screen, the same object; any other one still waits.
+  shownStarOffer: StarOffer | null
+  starAnswer: StarAnswer
   orchestrators: Record<string, OrchestratorState>
   orchestratorsLoaded: boolean
+  // The project whose orchestrator was asked for last and has not opened yet.
+  openingOrchestrator: string | null
   // What on this Mac, full memory or load, kept each project's queued tasks from starting at its
   // last try.
   machineHeld: Record<string, MachineHold | null>
@@ -267,6 +289,8 @@ interface MolyStore {
   storageAdvice: StorageAdvice | null
   pendingFocusSessionId: string | null
   emptySpaceId: string | null
+  // The comparison page shows while no session is selected.
+  comparisonId: string | null
   boardView: BoardView
   selectedSpaceId: string | null
   revealProjectId: string | null
@@ -292,6 +316,7 @@ interface MolyStore {
   cliCheckError: string | null
   // The last install event of each agent's CLI this run; absent until an install starts.
   cliInstalls: Partial<Record<AgentKind, CliInstallEvent>>
+  cliUpdateStatus: CliUpdateStatus | null
   accountHealth: Record<string, AccountHealth>
   // Keychain state of each MCP server's secrets, by server id; absent until it has been read.
   mcpSecrets: Record<string, McpSecretStatus>
@@ -324,6 +349,9 @@ interface MolyStore {
   // An image found in the clipboard when the window came to the front, offered to the open chat.
   clipboardOffer: ClipboardOffer | null
   drafts: Record<string, string>
+  // Hidden characters taken out of text pasted or dropped into a draft, until the draft is sent,
+  // emptied or the notice dismissed.
+  hiddenRemovals: Record<string, Removed>
   // Board answers by card key, kept across restarts; the error of a reply that was not sent.
   replyDrafts: ReplyDrafts
   replyErrors: Record<string, string>
@@ -332,6 +360,8 @@ interface MolyStore {
   pullRequests: PullRequestsView
   // The agent asked to fix a pull request, by pullKey.
   askedPulls: Record<string, string>
+  // Sessions picked on the Board to get one reply together.
+  boardPicks: string[]
   // Sessions whose last prompt reported another agent working in the same task.
   warned: string[]
   // Sessions in the order the author viewed them since launch, the open one first. It starts from
@@ -347,6 +377,9 @@ interface MolyStore {
 }
 
 export const useMoly = create<MolyStore>(() => ({
+  starOffer: null,
+  shownStarOffer: null,
+  starAnswer: NO_STAR_ANSWER,
   skillsPage: 'overview',
   skillsSection: null,
   resumeNotices: [],
@@ -355,6 +388,7 @@ export const useMoly = create<MolyStore>(() => ({
   skillFlowPanels: {},
   orchestrators: {},
   orchestratorsLoaded: false,
+  openingOrchestrator: null,
   machineHeld: {},
   machineStatus: null,
   autoCeiling: null,
@@ -376,6 +410,7 @@ export const useMoly = create<MolyStore>(() => ({
   storageAdvice: null,
   pendingFocusSessionId: null,
   emptySpaceId: null,
+  comparisonId: null,
   boardView: BOARD_HOME,
   selectedSpaceId: null,
   revealProjectId: null,
@@ -397,6 +432,7 @@ export const useMoly = create<MolyStore>(() => ({
   cliCheck: null,
   cliCheckError: null,
   cliInstalls: {},
+  cliUpdateStatus: null,
   accountHealth: {},
   mcpSecrets: {},
   mcpSecretErrors: {},
@@ -421,11 +457,13 @@ export const useMoly = create<MolyStore>(() => ({
   imageDrafts: {},
   clipboardOffer: null,
   drafts: {},
+  hiddenRemovals: {},
   replyDrafts: {},
   replyErrors: {},
   hiddenResults: [],
   pullRequests: NO_PULL_REQUESTS,
   askedPulls: {},
+  boardPicks: [],
   warned: [],
   viewedSessions: [],
   selectedSessionId: null,
@@ -502,6 +540,7 @@ export function connectStore(): Promise<void> {
   run(loadPreviews())
   run(loadTestProgress())
   loadCliCheck()
+  loadCliUpdates()
   return restored
 }
 
@@ -918,6 +957,7 @@ export function apply(event: MolyEvent): void {
           openFolds: pickSessions(store.openFolds, has),
           background: pickSessions(store.background, has),
           drafts: pickSessions(store.drafts, has),
+          hiddenRemovals: pickSessions(store.hiddenRemovals, has),
           imageDrafts: pickSessions(store.imageDrafts, has),
           identities: pickSessions(store.identities, has),
           liveActivities: pickSessions(store.liveActivities, has),
@@ -936,6 +976,9 @@ export function apply(event: MolyEvent): void {
             selectedSessionId !== store.selectedSessionId
               ? selectedSessionId
               : known(store.composerFocusFor),
+          comparisonId: event.state.comparisons.some(({ id }) => id === store.comparisonId)
+            ? store.comparisonId
+            : null,
           sessionBeforeSettings: follow(store.sessionBeforeSettings),
           warned: store.warned.filter((id) => otherRunningBeside(event.state, id)),
           viewedSessions: store.viewedSessions.filter(has),
@@ -1041,21 +1084,7 @@ export function apply(event: MolyEvent): void {
       )
       return
     case 'session-status':
-      useMoly.setState((store) => {
-        const { sessionId } = event
-        const errors = sessionErrorsAfter(store.errors, event)
-        const stopped = store.errors[sessionId]
-        // The chat hides an action error that repeats the session's error, so both go together.
-        if (
-          stopped === undefined ||
-          errors[sessionId] === stopped ||
-          store.actionErrors[sessionId] !== stopped
-        )
-          return { errors }
-        const actionErrors = { ...store.actionErrors }
-        delete actionErrors[sessionId]
-        return { errors, actionErrors }
-      })
+      useMoly.setState((store) => ({ errors: sessionErrorsAfter(store.errors, event) }))
       return
     case 'session-running-policy':
       useMoly.setState((store) => {
@@ -1122,6 +1151,9 @@ export function apply(event: MolyEvent): void {
       return
     case 'cli-check':
       useMoly.setState({ cliCheck: event.check })
+      return
+    case 'cli-updates':
+      useMoly.setState({ cliUpdateStatus: event.status })
       return
     case 'cli-install':
       useMoly.setState((store) => ({
@@ -1208,6 +1240,13 @@ export function select(sessionId: string | null): void {
   openSession(sessionId)
 }
 
+// Opens the worktree's chat with its preview beside it.
+export function tryOut(sessionId: string): void {
+  select(sessionId)
+  showSkillFlowPanel(sessionId, false)
+  run(window.moly.openPreview(sessionId), sessionId)
+}
+
 export function revealConversation(sessionId: string, itemId: string, query: string): void {
   const { chatFind } = useMoly.getState()
   if (chatFind) closeChatFind(chatFind)
@@ -1225,8 +1264,11 @@ export async function archiveSession(sessionId: string): Promise<void> {
   selectInSpace(project.spaceId, sessionAfterArchive(state, project.spaceId, sessionId))
 }
 
-export function deleteTarget(target: DeletionTarget): Promise<void> {
-  return stayInSpace(() => window.moly.deleteTarget(target))
+export function deleteTarget(
+  target: DeletionTarget,
+  seenFingerprint: string
+): Promise<DeletionPreview | null> {
+  return stayInSpace(() => window.moly.deleteTarget(target, seenFingerprint))
 }
 
 export function removeSession(sessionId: string): Promise<void> {
@@ -1235,10 +1277,10 @@ export function removeSession(sessionId: string): Promise<void> {
 
 // Sessions leave one state event at a time, so the next session is picked once the whole removal
 // is over, never a sibling about to go.
-async function stayInSpace(remove: () => Promise<void>): Promise<void> {
+async function stayInSpace<T>(remove: () => Promise<T>): Promise<T> {
   const { state, selectedSessionId } = useMoly.getState()
   try {
-    await remove()
+    return await remove()
   } finally {
     const current = useMoly.getState()
     if (state && current.state && selectedSessionId && !current.selectedSessionId) {
@@ -1301,6 +1343,7 @@ function show(sessionId: string | null): void {
     const next = {
       ...store,
       emptySpaceId: null,
+      comparisonId: null,
       selectedSessionId: sessionId,
       pendingReveal: store.pendingReveal?.sessionId === sessionId ? store.pendingReveal : null,
       selectedSpaceId:
@@ -1311,7 +1354,8 @@ function show(sessionId: string | null): void {
       settingsView: null,
       settingsHistory: [],
       backgroundOpen: false,
-      appError: null
+      appError: null,
+      openingOrchestrator: null
     }
     return { ...next, ...pruneHistories(store, next) }
   })
@@ -1332,6 +1376,15 @@ export function selectSpace(spaceId: string): void {
       : null
   )
   if (useMoly.getState().selectedSessionId === null) useMoly.setState({ emptySpaceId: spaceId })
+}
+
+export function openComparison(comparisonId: string): void {
+  const { state } = useMoly.getState()
+  const comparison = state?.comparisons.find(({ id }) => id === comparisonId)
+  const project = state?.projects.find(({ id }) => id === comparison?.projectId)
+  if (!project) return
+  select(null)
+  useMoly.setState({ comparisonId, selectedSpaceId: project.spaceId })
 }
 
 export function selectTask(taskId: string): void {
@@ -1429,20 +1482,32 @@ export function closeNewTask(): void {
 export async function submitNewTask(
   input: NewTaskInput | AdoptTaskInput | TicketTaskInput
 ): Promise<void> {
+  await submitDialog(
+    () =>
+      'ticket' in input
+        ? window.moly.createTaskFromTicket(input)
+        : 'source' in input
+          ? window.moly.adoptTask(input)
+          : window.moly.createTask(input),
+    ({ session }) => selectCreated(session.id)
+  )
+}
+
+async function submitDialog<T>(make: () => Promise<T>, show: (made: T) => void): Promise<void> {
   const dialog = useMoly.getState().newTask
   const stillOpen = (): boolean => useMoly.getState().newTask === dialog
   try {
-    const { session } = await ('ticket' in input
-      ? window.moly.createTaskFromTicket(input)
-      : 'source' in input
-        ? window.moly.adoptTask(input)
-        : window.moly.createTask(input))
+    const made = await make()
     if (stillOpen()) closeNewTask()
-    selectCreated(session.id)
+    show(made)
   } catch (failure) {
     if (stillOpen()) throw failure
     useMoly.setState({ appError: errorMessage(failure) })
   }
+}
+
+export async function submitComparison(input: ComparisonInput): Promise<void> {
+  await submitDialog(() => window.moly.startComparison(input), openComparison)
 }
 
 export function dismissError(): void {
@@ -1570,16 +1635,43 @@ export function showBoardPage(page: BoardPageId): void {
   useMoly.setState((store) => ({ boardView: openBoardPage(store.boardView, page) }))
 }
 
+// Picks hidden by a new filter would be sent unseen, so a filter change drops them all.
 export function filterBoard(spaceId: string | null): void {
-  useMoly.setState((store) => ({ boardView: filterBoardBy(store.boardView, spaceId) }))
+  useMoly.setState((store) => ({
+    boardView: filterBoardBy(store.boardView, spaceId),
+    boardPicks: []
+  }))
+}
+
+export function togglePick(sessionId: string): void {
+  useMoly.setState(({ boardPicks }) => ({
+    boardPicks: boardPicks.includes(sessionId)
+      ? boardPicks.filter((id) => id !== sessionId)
+      : [...boardPicks, sessionId]
+  }))
+}
+
+export function clearPicks(): void {
+  useMoly.setState({ boardPicks: [] })
+}
+
+export function keepPicks(sessionIds: string[]): void {
+  useMoly.setState({ boardPicks: sessionIds })
 }
 
 export const isBoardSelected = ({
   selectedSessionId,
   settingsView,
-  emptySpaceId
-}: Pick<MolyStore, 'selectedSessionId' | 'settingsView' | 'emptySpaceId'>): boolean =>
-  selectedSessionId === null && settingsView === null && emptySpaceId === null
+  emptySpaceId,
+  comparisonId
+}: Pick<
+  MolyStore,
+  'selectedSessionId' | 'settingsView' | 'emptySpaceId' | 'comparisonId'
+>): boolean =>
+  selectedSessionId === null &&
+  settingsView === null &&
+  emptySpaceId === null &&
+  comparisonId === null
 
 function currentLocation(store: MolyStore): SettingsLocation {
   const { settingsView, settingsSpaceId, settingsProjectId, settingsFocus } = store
@@ -1674,7 +1766,11 @@ export function backSettings(): void {
 }
 
 export function closeSettings(): void {
-  const { state, sessionBeforeSettings } = useMoly.getState()
+  const { state, sessionBeforeSettings, comparisonId } = useMoly.getState()
+  if (comparisonId) {
+    openComparison(comparisonId)
+    return
+  }
   const stillExists =
     sessionBeforeSettings && state?.sessions.some(({ id }) => id === sessionBeforeSettings)
   select(stillExists ? sessionBeforeSettings : null)
@@ -1691,21 +1787,59 @@ function foldsOnTyping(
 
 function setDraft(sessionId: string, text: string): void {
   if (!sessionPresent(sessionId)) return
-  useMoly.setState((store) => {
-    if ((store.drafts[sessionId] ?? '') === text) return store
-    const drafts = { ...store.drafts }
-    if (text) drafts[sessionId] = text
-    else delete drafts[sessionId]
-    const fold = foldsOnTyping(
-      store.drafts[sessionId] ?? '',
-      text,
-      store.quickReplies[sessionId] !== undefined,
-      store.quickRepliesCollapsed[sessionId]
-    )
-    return fold
-      ? { drafts, quickRepliesCollapsed: { ...store.quickRepliesCollapsed, [sessionId]: true } }
-      : { drafts }
-  })
+  useMoly.setState((store) => withDraft(store, sessionId, text) ?? store)
+}
+
+function withDraft(store: MolyStore, sessionId: string, text: string): Partial<MolyStore> | null {
+  if ((store.drafts[sessionId] ?? '') === text) return null
+  const drafts = { ...store.drafts }
+  if (text) drafts[sessionId] = text
+  else delete drafts[sessionId]
+  const fold = foldsOnTyping(
+    store.drafts[sessionId] ?? '',
+    text,
+    store.quickReplies[sessionId] !== undefined,
+    store.quickRepliesCollapsed[sessionId]
+  )
+  return {
+    drafts,
+    ...(fold && {
+      quickRepliesCollapsed: { ...store.quickRepliesCollapsed, [sessionId]: true }
+    }),
+    ...(!text && {
+      hiddenRemovals: pickSessions(store.hiddenRemovals, (id) => id !== sessionId)
+    })
+  }
+}
+
+/** Puts pasted or dropped text into the draft over `selection` when hidden characters had to come
+ *  out of it, and returns the caret after it; null leaves a clean text to the input itself. */
+export function pasteDraftText(
+  sessionId: string,
+  pasted: string,
+  selection: TextRange
+): number | null {
+  if (!sessionPresent(sessionId)) return null
+  const { value, caret, removed } = pasteClean(
+    useMoly.getState().drafts[sessionId] ?? '',
+    selection,
+    pasted
+  )
+  if (removed === null) return null
+  useMoly.setState((store) => ({
+    ...(withDraft(store, sessionId, value) ?? {}),
+    hiddenRemovals: {
+      ...store.hiddenRemovals,
+      [sessionId]: mergeRemovals(store.hiddenRemovals[sessionId] ?? null, removed) ?? removed
+    }
+  }))
+  return caret
+}
+
+export function dismissHiddenRemovals(sessionId: string): void {
+  useMoly.setState((store) => ({
+    hiddenRemovals: pickSessions(store.hiddenRemovals, (id) => id !== sessionId)
+  }))
 }
 
 export function toggleFold(sessionId: string, foldId: string): void {
@@ -1793,8 +1927,10 @@ export function bindDraft(sessionId: string, composer: DraftComposer): () => voi
   }
 }
 
-// Typing while a request is open denies it; the text then goes to the agent as the next prompt.
-// A prompt that does not get there returns to the session's draft.
+// Typing while a request is open denies it, and the text goes to the agent as its reason. A prompt
+// that does not get there returns to the session's draft; a deny reason or answer images that could
+// not be steered stay queued, so they only warn. Answer images that could not be queued return to
+// the draft without the answer, which has already gone.
 export async function submitPrompt(
   sessionId: string,
   text: string,
@@ -1802,27 +1938,27 @@ export async function submitPrompt(
 ): Promise<void> {
   const folded = useMoly.getState().quickRepliesCollapsed[sessionId]
   let taken: DraftImage[] = []
+  let answered = false
   try {
     const drafts = useMoly.getState().imageDrafts[sessionId] ?? []
     const problem = draftImagesProblem(drafts)
     if (problem) throw new Error(t(problem))
     taken = drafts
     setImageDrafts(sessionId, [])
-    if (request) {
-      await window.moly.respondPermission(
-        request.requestId,
-        pickOptionId(request.options, 'reject')
-      )
-    }
     const images = taken.flatMap(({ image }) => (image ? [image] : []))
-    const { warning } = await window.moly.sendPrompt(sessionId, text, images)
+    const { warning, steerError, imagesError }: PromptReceipt = request
+      ? await window.moly.denyWithReason(sessionId, request.requestId, text, images)
+      : await window.moly.sendPrompt(sessionId, text, images)
     dismissClipboardOffer()
     if (useMoly.getState().quickReplies[sessionId]?.kind === 'generated')
       dismissQuickReplies(sessionId)
     noteWarning(sessionId, warning)
+    if (steerError) showActionError(sessionId, steerError)
+    answered = imagesError !== undefined
+    if (imagesError) throw new Error(imagesError)
   } catch (failure) {
     const added = useMoly.getState().imageDrafts[sessionId] ?? []
-    if (text) {
+    if (text && !answered) {
       const draft = useMoly.getState().drafts[sessionId]
       setDraft(
         sessionId,
@@ -2235,11 +2371,18 @@ export function sendPins(sessionId: string): Promise<PromptReceipt> {
     })
   }
   useMoly.setState((store) => ({ sendingPins: { ...store.sendingPins, [sessionId]: true } }))
-  return window.moly.sendFrontendBatch(sessionId, input).finally(() =>
-    useMoly.setState((store) => ({
-      sendingPins: pickSessions(store.sendingPins, (id) => id !== sessionId)
-    }))
-  )
+  return window.moly
+    .sendFrontendBatch(sessionId, input)
+    .then((receipt) => {
+      const error = receipt.steerError ?? receipt.imagesError
+      if (error) showActionError(sessionId, error)
+      return receipt
+    })
+    .finally(() =>
+      useMoly.setState((store) => ({
+        sendingPins: pickSessions(store.sendingPins, (id) => id !== sessionId)
+      }))
+    )
 }
 
 function loadCliCheck(): void {
@@ -2248,6 +2391,15 @@ function loadCliCheck(): void {
       (check) => apply({ type: 'cli-check', check }),
       (failure: unknown) => useMoly.setState({ cliCheckError: errorMessage(failure) })
     )
+  )
+}
+
+// A push that lands before the first read is newer, so the read never replaces it.
+function loadCliUpdates(): void {
+  run(
+    window.moly.getCliUpdates().then((status) => {
+      if (!useMoly.getState().cliUpdateStatus) apply({ type: 'cli-updates', status })
+    })
   )
 }
 
@@ -2277,16 +2429,36 @@ export const OPEN_PANEL: OrchestratorPanelState = {
   shown: null
 }
 
-// The orchestrator's conversation opens like a session; the first time, Moly Lab creates it. A
-// selection made while Main answers wins: the late answer neither takes the view back nor reports
-// that it opened.
+const orchestratorRequests = new Map<string, ReturnType<typeof window.moly.openOrchestrator>>()
+
+// Asks for one project share a request while Main has not answered, so the last of them still hears
+// that the conversation is new.
+function requestOrchestrator(projectId: string): ReturnType<typeof window.moly.openOrchestrator> {
+  let request = orchestratorRequests.get(projectId)
+  if (!request) {
+    request = window.moly
+      .openOrchestrator(projectId)
+      .finally(() => orchestratorRequests.delete(projectId))
+    orchestratorRequests.set(projectId, request)
+  }
+  return request
+}
+
+// The orchestrator's conversation opens like a session; the first time, Moly Lab creates it. Asking
+// counts as a selection, and a later one wins: the late answer neither takes the view back nor
+// reports that it opened.
 export async function openOrchestrator(projectId: string): Promise<boolean> {
-  const asked = selectionCount
-  const { sessionId, created } = await window.moly.openOrchestrator(projectId)
-  if (selectionCount !== asked) return false
-  if (created) selectCreated(sessionId)
-  else select(sessionId)
-  return true
+  const asked = ++selectionCount
+  useMoly.setState({ openingOrchestrator: projectId })
+  try {
+    const { sessionId, created } = await requestOrchestrator(projectId)
+    if (selectionCount !== asked) return false
+    if (created) selectCreated(sessionId)
+    else select(sessionId)
+    return true
+  } finally {
+    if (selectionCount === asked) useMoly.setState({ openingOrchestrator: null })
+  }
 }
 
 // From anywhere: the project's orchestrator opens with the task shown in its work panel.

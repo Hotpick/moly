@@ -23,6 +23,7 @@ import { isUnmeteredGrok, needsAccountSignIn } from '../account-health'
 import { cadenceText, lastReadText } from '../account-limits'
 import { clockTime, errorMessage } from '../format'
 import { t, type StringKey } from '../strings/t'
+import { AccountSection } from './AccountSection'
 import { UsageRing } from './UsageRing'
 import { ringPercent, snapshotOf, withoutElapsed } from '../limits'
 import { startsWindow } from '../../../shared/limit-windows'
@@ -30,6 +31,7 @@ import { AutoStartStatus, LimitRows, MonoText, ReadFailure } from './AccountLimi
 import { StatusGlyph } from './StatusGlyph'
 import { CliInstallThen } from './CliInstallControl'
 import { HiggsfieldAccounts } from './HiggsfieldAccounts'
+import { LimitHistoryChart } from './LimitHistoryChart'
 import { LimitsTable } from './LimitsTable'
 
 // Accounts added by pasting credentials that Moly checks, instead of a sign-in.
@@ -157,6 +159,12 @@ function AccountItem({
   const [error, setError] = useState<string | null>(null)
   const keyed = isKeyed(kind)
   const vendor = kind === 'github' || keyed ? null : kind
+  const removeLabel = t(kind === 'github' ? 'accounts.disconnect' : 'accounts.remove')
+  const removeConfirm = keyed
+    ? KEYED[kind].removeConfirm
+    : kind === 'github'
+      ? 'accounts.disconnectConfirm'
+      : 'accounts.removeConfirm'
   const rename = async (): Promise<void> => {
     if (name === null || vendor === null) return
     setSaving(true)
@@ -184,7 +192,7 @@ function AccountItem({
     <li
       data-account-id={row.id}
       tabIndex={-1}
-      className={`grid min-h-9 grid-cols-[minmax(0,1fr)_6.5rem_9.75rem] items-start gap-x-3 border-t border-line py-2 text-[13px] font-normal ${highlighted ? 'bg-fill outline outline-2 outline-[var(--focus)]' : ''}`}
+      className={`grid min-h-9 grid-cols-[minmax(0,1fr)_7rem_10.5rem] items-start gap-x-3 border-t border-line py-2 text-[13px] font-normal ${highlighted ? 'bg-fill outline outline-2 outline-[var(--focus)]' : ''}`}
     >
       <div className="min-w-0">
         <p className="flex min-h-6 items-center gap-2">
@@ -243,6 +251,9 @@ function AccountItem({
         {metered && needsSignIn && (
           <p className="ml-6 mt-1 text-xs text-muted">{t('accounts.usageNotRead')}</p>
         )}
+        {metered && (
+          <LimitHistoryChart accountId={row.id} account={row.title} readAt={snapshot?.fetchedAt} />
+        )}
         {metered && startsWindow(kind) && (
           <div className="ml-6 mt-1 flex items-start gap-2 text-xs">
             <button
@@ -269,7 +280,7 @@ function AccountItem({
         )}
         {confirming && (
           <div className="mt-1 grid gap-0.5 text-xs text-muted">
-            <p>{t(isKeyed(kind) ? KEYED[kind].removeConfirm : 'accounts.removeConfirm')}</p>
+            <p>{t(removeConfirm)}</p>
             <p className="num truncate text-[11px]" title={row.folder}>
               {row.folder}
             </p>
@@ -291,7 +302,7 @@ function AccountItem({
         </StatusCell>
       )}
       {confirming ? (
-        <div role="group" aria-label={t('accounts.remove')} className="flex justify-end gap-2">
+        <div role="group" aria-label={removeLabel} className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={() => setConfirming(false)}>
             {t('common.cancel')}
           </button>
@@ -306,7 +317,7 @@ function AccountItem({
               )
             }
           >
-            {t('accounts.remove')}
+            {removeLabel}
           </button>
         </div>
       ) : (
@@ -328,7 +339,7 @@ function AccountItem({
             title={removeReason}
             onClick={() => setConfirming(true)}
           >
-            {t('accounts.remove')}
+            {removeLabel}
           </button>
         </div>
       )}
@@ -516,10 +527,8 @@ function AccountGroup({
   const [label, setLabel] = useState('')
   const rows = rowsOf(state, kind)
   const defaultLogin = DEFAULT_LOGIN_VENDORS.find((vendor) => vendor === kind) ?? null
-  const title = kindTitle(kind)
   return (
-    <section aria-label={title} className="grid gap-1.5">
-      <h3 className="text-xs font-medium text-muted">{title}</h3>
+    <AccountSection service={kind} title={kindTitle(kind)}>
       {rows.length === 0 && defaultLogin === null ? (
         <p className="text-xs text-muted">{t('accounts.none')}</p>
       ) : (
@@ -537,6 +546,9 @@ function AccountGroup({
             />
           ))}
         </ul>
+      )}
+      {kind === 'github' && (
+        <GhLoginOffers added={rows.map(({ title }) => title).join()} busy={busy} />
       )}
       {isKeyed(kind) ? (
         <KeyedAccountForm kind={kind} busy={busy} />
@@ -570,7 +582,56 @@ function AccountGroup({
       {login && !isKeyed(kind) && (
         <LoginNotice key={loginNoticeKey(login)} login={login} kind={kind} />
       )}
-    </section>
+    </AccountSection>
+  )
+}
+
+function GhLoginOffers({
+  added,
+  busy
+}: {
+  added: string
+  busy: boolean
+}): React.JSX.Element | null {
+  const [logins, setLogins] = useState<string[]>([])
+  const [rechecks, setRechecks] = useState(0)
+  // The user may have signed in or out in a terminal meanwhile.
+  useEffect(() => {
+    const recheck = (): void => setRechecks((count) => count + 1)
+    window.addEventListener('focus', recheck)
+    return () => window.removeEventListener('focus', recheck)
+  }, [])
+  useEffect(() => {
+    let active = true
+    window.moly.availableGhLogins().then(
+      (found) => {
+        if (active) setLogins(found)
+      },
+      // Only a shortcut: Add account reports a missing or broken gh itself.
+      () => {
+        if (active) setLogins([])
+      }
+    )
+    return () => {
+      active = false
+    }
+  }, [added, busy, rechecks])
+  if (logins.length === 0) return null
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {logins.map((login) => (
+        <button
+          key={login}
+          type="button"
+          className="btn btn-primary"
+          disabled={busy}
+          onClick={() => startAccountLogin('github', { ghLogin: login })}
+        >
+          {t('accounts.ghConnect', { login })}
+        </button>
+      ))}
+      <span className="text-xs text-muted">{t('accounts.ghConnectHint')}</span>
+    </div>
   )
 }
 
@@ -708,7 +769,7 @@ function DefaultLoginItem({
       data-default-login={vendor}
       data-account-id={id}
       tabIndex={-1}
-      className={`grid min-h-9 grid-cols-[minmax(0,1fr)_6.5rem_9.75rem] items-start gap-x-3 border-t border-line py-2 text-[13px] font-normal ${highlighted ? 'bg-fill outline outline-2 outline-[var(--focus)]' : ''}`}
+      className={`grid min-h-9 grid-cols-[minmax(0,1fr)_7rem_10.5rem] items-start gap-x-3 border-t border-line py-2 text-[13px] font-normal ${highlighted ? 'bg-fill outline outline-2 outline-[var(--focus)]' : ''}`}
     >
       <div className="min-w-0">
         <p className="flex min-h-6 items-center gap-2">
@@ -755,7 +816,7 @@ export function AccountsPanel({ state }: { state: AppState }): React.JSX.Element
     <div ref={panelRef} className="grid w-full gap-4">
       <p className="text-xs text-muted">{t('accounts.lead')}</p>
       <LimitsTable state={state} />
-      <section className="grid gap-1.5 rounded-lg border border-line bg-fill p-3 text-xs">
+      <section className="card grid gap-1.5 p-4 text-xs">
         <div className="flex items-start justify-between gap-4">
           <div className="grid gap-0.5">
             <h3 className="text-[13px] font-medium text-fg">{t('limits.startWindow')}</h3>

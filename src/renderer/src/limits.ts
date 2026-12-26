@@ -17,6 +17,7 @@ import {
   type Space
 } from '../../shared/types'
 import { resolveIdentity, setOverrides } from '../../shared/overrides'
+import { MODEL_FAMILIES, type ModelFamily } from '../../shared/model-family'
 import {
   agentName,
   clockTime,
@@ -28,6 +29,8 @@ import {
 } from './format'
 import { TICKS_PER_USD, weekUsage } from '../../shared/grok-usage'
 import { t } from './strings/t'
+
+export const CLAUDE_USAGE_URL = 'https://claude.ai/settings/usage'
 
 export function limitText(snapshot: LimitSnapshot | undefined): string {
   if (!snapshot || (!snapshot.fiveHour && !snapshot.weekly)) return t('limits.unavailable')
@@ -229,11 +232,7 @@ interface RoomAccount {
 }
 
 export type AgentReserve = { vendor: AgentKind } & (
-  | {
-      state: 'room'
-      inUse: RoomAccount
-      resting: { label: string; until: string | null }[]
-    }
+  | { state: 'room'; inUse: RoomAccount; resting: { label: string; until: string | null }[] }
   | { state: 'low'; inUse: RoomAccount; lastRoom: boolean }
   | { state: 'blocked'; freesAt: string | null }
 )
@@ -452,7 +451,10 @@ export function windowCell(
   now: Date
 ): WindowCell | null {
   const window = liveWindows(account.snapshot, account.vendor, now)?.[key]
-  if (!window) return null
+  return window ? cellOf(window, key, now) : null
+}
+
+function cellOf(window: LimitWindow, key: (typeof LIMIT_WINDOWS)[number], now: Date): WindowCell {
   const tone: CellTone =
     window.usedPct >= 100 ? 'full' : window.usedPct >= LOW_PERCENT ? 'near' : 'room'
   return {
@@ -460,6 +462,18 @@ export function windowCell(
     tone,
     reset: cellReset(window, key, tone, now)
   }
+}
+
+export interface ModelRow extends WindowCell {
+  family: ModelFamily
+}
+
+export function modelRows(account: BoardAccount, now: Date): ModelRow[] {
+  const windows = account.snapshot?.weeklyModels ?? []
+  return MODEL_FAMILIES.flatMap((family) => {
+    const window = windows.find((row) => row.family === family)
+    return window && !resetPassed(window, now) ? [{ family, ...cellOf(window, 'weekly', now) }] : []
+  })
 }
 
 function cellReset(
@@ -561,4 +575,33 @@ export function windowPace(
   if (!resetsAt) return null
   const duration = (window === 'fiveHour' ? 5 : 7 * 24) * 3_600_000
   return Math.max(0, Math.min(100, (1 - (Date.parse(resetsAt) - now.getTime()) / duration) * 100))
+}
+
+// Whose number the sidebar shows: the fullest account among the space's sessions answering now,
+// else the account of the one that answered last.
+export function currentAgentLimit(
+  state: AppState,
+  accounts: BoardAccount[],
+  spaceId: string,
+  now: Date
+): { vendor: AgentKind; percent: number } | undefined {
+  const own = state.sessions.filter(
+    (session) => projectOfSession(state, session)?.spaceId === spaceId
+  )
+  const running = own.filter(({ status }) => status === 'running')
+  const current = running.length
+    ? running
+    : own
+        .filter(({ hasRunTurn }) => hasRunTurn)
+        .toSorted((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))
+        .slice(0, 1)
+  const ids = new Set(current.map(sessionLimitId))
+  return accounts
+    .filter(({ id }) => ids.has(id))
+    .flatMap((account) => {
+      const { fiveHour, weekly } = limitsRow(account, now)
+      const percent = tightestPercent(account.vendor, fiveHour, weekly)
+      return percent === undefined ? [] : [{ vendor: account.vendor, percent }]
+    })
+    .toSorted((a, b) => b.percent - a.percent)[0]
 }

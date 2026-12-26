@@ -16,11 +16,13 @@ it('passes well-formed payloads through as they came', () => {
     keepAwake: 'off',
     lidClosed: 'battery',
     mergePolicy: 'direct',
-    newSessionSkillFlowId: null
+    newSessionSkillFlowId: null,
+    compare: { agents: ['grok', 'claude'], needsPreset: true, skillFlowId: null, maxAccounts: 2 }
   }
   expect(parsePayload('updateSettings', [settings])).toEqual([settings])
   expect(parsePayload('updateSettings', [{ keepAwake: 'agent' }])).toEqual([{ keepAwake: 'agent' }])
   expect(parsePayload('sendPrompt', ['s1', ''])).toEqual(['s1', '', undefined])
+  expect(parsePayload('retryFailedTurn', ['s1', 't1'])).toEqual(['s1', 't1'])
   expect(parsePayload('movePrompt', ['s1', 'p1', null])).toEqual(['s1', 'p1', null])
   expect(parsePayload('controlGoal', ['s1', { type: 'set', objective: 'Ship' }])).toEqual([
     's1',
@@ -57,6 +59,13 @@ it.each([
   [{ idleReaperMinutes: 0 }, 'patch.idleReaperMinutes'],
   [{ mergePolicy: 'anything' }, 'patch.mergePolicy'],
   [{ newSessionSkillFlowId: '' }, 'patch.newSessionSkillFlowId'],
+  [{ compare: { agents: ['claude'] } }, 'patch.compare.agents'],
+  [{ compare: { agents: ['claude', 'claude'] } }, 'patch.compare.agents'],
+  [{ compare: { agents: ['claude', 'gemini'] } }, 'patch.compare.agents.1'],
+  [{ compare: { needsPreset: 'yes' } }, 'patch.compare.needsPreset'],
+  [{ compare: { skillFlowId: '' } }, 'patch.compare.skillFlowId'],
+  [{ compare: { maxAccounts: 4 } }, 'patch.compare.maxAccounts'],
+  [{ compare: { limit: 2 } }, 'patch.compare.limit'],
   [{ autoCleanup: { on: true, ageDays: 7, kinds: [] } }, 'patch.autoCleanup.ageDays'],
   [
     { autoCleanup: { on: true, ageDays: 14, kinds: ['claudeProjects'] } },
@@ -93,6 +102,7 @@ it.each<[MolyMethod, unknown[], string]>([
   ['sendPrompt', ['', 'hi'], 'sessionId'],
   ['sendPrompt', ['s1', { text: 'hi' }], 'text'],
   ['sendPrompt', ['s1', 'hi', 'extra'], 'images'],
+  ['retryFailedTurn', ['s1', ''], 'failedTurnId'],
   ['respondPermission', [42, 'allow'], 'requestId'],
   ['restartSession', [''], 'sessionId'],
   ['resumeNow', [''], 'sessionId'],
@@ -158,8 +168,9 @@ it.each<[MolyMethod, unknown[], string]>([
   ['cleanupTask', [7], 'taskId'],
   ['removeTask', [7], 'taskId'],
   ['deletionPreview', [{ kind: 'session', id: 's' }], 'target.kind'],
-  ['deleteTarget', [{ kind: 'task', id: '' }], 'target.id'],
-  ['deleteTarget', [{ kind: 'space', id: 's', extra: 1 }], 'target.extra'],
+  ['deleteTarget', [{ kind: 'task', id: '' }, 'seen'], 'target.id'],
+  ['deleteTarget', [{ kind: 'space', id: 's', extra: 1 }, 'seen'], 'target.extra'],
+  ['deleteTarget', [{ kind: 'task', id: 't' }, ''], 'seenFingerprint'],
   ['openSession', [null], 'sessionId'],
   ['cancel', [''], 'sessionId'],
   ['editPrompt', ['s1', 'p1', 4], 'text'],
@@ -175,6 +186,10 @@ it.each<[MolyMethod, unknown[], string]>([
   ['getOptions', [1], 'sessionId'],
   ['getCliCheck', ['claude'], 'arguments'],
   ['runSelfCheck', [true], 'arguments'],
+  ['getCliUpdates', [true], 'arguments'],
+  ['checkCliUpdates', [true], 'arguments'],
+  ['updateCli', ['grok'], 'agent'],
+  ['postponeCliUpdate', [], 'agent'],
   ['updateSettings', [], 'patch'],
   ['cancelAccountLogin', [''], 'loginId'],
   ['removeAccount', ['gitlab', 'a'], 'kind'],
@@ -221,7 +236,10 @@ it('accepts adoption sources and rejects malformed or extra source fields', () =
   expect(parsePayload('removeTask', ['t'])).toEqual(['t'])
   for (const kind of ['task', 'project', 'space'] as const) {
     expect(parsePayload('deletionPreview', [{ kind, id: 'x' }])).toEqual([{ kind, id: 'x' }])
-    expect(parsePayload('deleteTarget', [{ kind, id: 'x' }])).toEqual([{ kind, id: 'x' }])
+    expect(parsePayload('deleteTarget', [{ kind, id: 'x' }, 'seen'])).toEqual([
+      { kind, id: 'x' },
+      'seen'
+    ])
   }
   for (const source of [
     { kind: 'unknown', branch: 'x' },
@@ -290,6 +308,8 @@ it('validates limit API payloads', () => {
   expect(parsePayload('refreshLimits', ['default:claude'])).toEqual(['default:claude'])
   expect(() => parsePayload('refreshLimits', [''])).toThrow()
   expect(() => parsePayload('refreshLimits', [null])).toThrow()
+  expect(parsePayload('readLimitHistory', ['a1'])).toEqual(['a1'])
+  expect(() => parsePayload('readLimitHistory', [''])).toThrow()
 })
 
 it('accepts task and session creation, but not a role id or launch settings from the renderer', () => {
@@ -383,6 +403,12 @@ it('validates preview controls, CSS bounds and persisted width', () => {
   }
   for (const previewWidth of [0, 419, Infinity, '600']) {
     expect(() => parsePayload('updateSettings', [{ previewWidth }])).toThrow()
+  }
+  for (const sidebarWidth of [220, 420]) {
+    expect(parsePayload('updateSettings', [{ sidebarWidth }])).toEqual([{ sidebarWidth }])
+  }
+  for (const sidebarWidth of [219, 421, NaN, null, '300']) {
+    expect(() => parsePayload('updateSettings', [{ sidebarWidth }])).toThrow()
   }
 })
 
@@ -608,7 +634,8 @@ it('validates skill import sources, selections and target ids at IPC', () => {
     ['alpha'],
     ['base:claude']
   ])
-  expect(parsePayload('pickSkillSource', [])).toEqual([])
+  expect(parsePayload('pickSkillSource', ['zip'])).toEqual(['zip'])
+  expect(() => parsePayload('pickSkillSource', ['git'])).toThrow()
   expect(() => parsePayload('inspectSkillSource', [{ ...input, kind: 'http' }])).toThrow()
   expect(() => parsePayload('inspectSkillSource', [{ ...input, extra: true }])).toThrow()
   expect(() => parsePayload('addSkills', [input, ['alpha'], [42]])).toThrow()
@@ -909,4 +936,52 @@ it('passes a well-formed schedule and refuses a malformed one by field', () => {
   }
   for (const method of ['removeSchedule', 'resumeSchedule', 'runScheduleNow'] as const)
     expect(() => parsePayload(method, [''])).toThrow(refused(method, 'taskId'))
+})
+
+const COMPARED = {
+  projectId: 'p',
+  title: '',
+  text: 'Add tags',
+  skillFlowId: null,
+  agents: [
+    { agent: 'claude', accountId: 'a' },
+    { agent: 'codex', accountId: 'b' }
+  ]
+}
+
+it('passes a comparison of two or three agents through', () => {
+  const three = {
+    ...COMPARED,
+    skillFlowId: 'review',
+    agents: [...COMPARED.agents, { agent: 'grok', accountId: 'c' }]
+  }
+  expect(parsePayload('startComparison', [COMPARED])).toEqual([COMPARED])
+  expect(parsePayload('startComparison', [three])).toEqual([three])
+  expect(parsePayload('pickComparison', ['c', 'codex'])).toEqual(['c', 'codex'])
+})
+
+it.each([
+  [{ ...COMPARED, agents: COMPARED.agents.slice(1) }, 'input.agents'],
+  [{ ...COMPARED, agents: [...COMPARED.agents, ...COMPARED.agents] }, 'input.agents'],
+  [{ ...COMPARED, agents: [COMPARED.agents[0], COMPARED.agents[0]] }, 'input.agents'],
+  [
+    { ...COMPARED, agents: [COMPARED.agents[0], { agent: 'gpt', accountId: 'b' }] },
+    'input.agents.1.agent'
+  ],
+  [
+    { ...COMPARED, agents: [COMPARED.agents[0], { agent: 'codex', accountId: '' }] },
+    'input.agents.1.accountId'
+  ],
+  [{ ...COMPARED, text: ' ' }, 'input.text'],
+  [{ ...COMPARED, startAt: 'main' }, 'input.startAt']
+])('refuses a malformed comparison %#', (input, name) => {
+  expect(() => parsePayload('startComparison', [input])).toThrow(refused('startComparison', name))
+})
+
+it('refuses a decision on no comparison or an unknown agent', () => {
+  expect(() => parsePayload('pickComparison', ['c', 'gpt'])).toThrow(
+    refused('pickComparison', 'agent')
+  )
+  for (const method of ['rejectComparison', 'finishComparison', 'removeComparison'] as const)
+    expect(() => parsePayload(method, [''])).toThrow(refused(method, 'comparisonId'))
 })

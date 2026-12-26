@@ -30,6 +30,7 @@ async function seedProject(dir: string): Promise<void> {
     repoPath: realpathSync(join(dir, 'notes-app')),
     // The default would merge the commit into the project folder at the turn end, leaving the
     // orchestrator nothing to merge.
+    secrets: [],
     overrides: { localMerge: 'ask' }
   })
   await mkdir(join(dir, 'user-data'), { recursive: true })
@@ -74,7 +75,6 @@ async function capture(dialog: Locator, name: string): Promise<void> {
 }
 
 test('only this session goes to the orchestrator and leaves the task whole; the whole branch goes with exactly what the dialog listed', async () => {
-  test.setTimeout(120_000)
   const launched = await launch(seedProject)
   const { page, repo, dir } = launched
   const env = fixtureGitEnv(dir)

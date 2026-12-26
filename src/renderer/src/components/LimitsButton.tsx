@@ -10,16 +10,19 @@ import {
   accountsInSpace,
   agentReserves,
   boardAccounts,
+  currentAgentLimit,
   frozenAccounts,
   grokCostLabel,
   limitsHint,
   showsWeekSpend,
   spaceAccountIds,
+  type AgentReserve,
   type BoardAccount
 } from '../limits'
 import { placePopover, type PopoverPlacement } from '../popover-placement'
 import { openSettings, useMoly } from '../store'
 import { t } from '../strings/t'
+import { usageTone } from '../usage-bar'
 import { AgentLogo } from './AgentLogo'
 import { AgentHeading, LimitsAccount, LimitsHead } from './LimitsAccount'
 import { MoveSessionsDialog } from './MoveSessionsDialog'
@@ -39,12 +42,14 @@ export function LimitsButton({
   const [targets, setTargets] = useState<MoveTarget[] | null>(null)
   const now = useNow()
   const limits = useMoly((store) => store.limits)
-  const accounts = accountsInSpace(boardAccounts(state, limits), space.id)
+  const board = boardAccounts(state, limits)
+  const accounts = accountsInSpace(board, space.id)
   const frozen = frozenAccounts(state, space.id, now)
   const reserves = agentReserves(accounts, frozen, spaceAccountIds(state, space.id), now)
   const hint = limitsHint(reserves)
-  const marks = reserves.flatMap(({ vendor, state }) =>
-    state === 'room' ? [] : [{ vendor, state }]
+  const shown = rail ? undefined : currentAgentLimit(state, board, space.id, now)
+  const marks = reserves.filter(
+    (reserve) => reserve.state !== 'room' && reserve.vendor !== shown?.vendor
   )
   const trigger = useRef<HTMLButtonElement>(null)
   return (
@@ -53,14 +58,21 @@ export function LimitsButton({
         <button
           ref={trigger}
           type="button"
-          className={`limits-btn ${rail ? 'rail-item' : 'icon-btn'}`}
+          className={rail ? 'limits-btn rail-item' : 'usage-btn'}
           aria-label={hint}
           title={hint}
           aria-expanded={open}
           aria-haspopup="dialog"
           onClick={() => setOpen(!open)}
         >
-          <Gauge />
+          {shown ? (
+            <AgentUsage
+              {...shown}
+              state={reserves.find(({ vendor }) => vendor === shown.vendor)?.state ?? 'room'}
+            />
+          ) : (
+            <Gauge />
+          )}
           {marks.length > 0 && (
             <span className="limits-marks" aria-hidden>
               {marks.map(({ vendor, state }) => (
@@ -95,25 +107,48 @@ export function LimitsButton({
   )
 }
 
+function AgentUsage({
+  vendor,
+  percent,
+  state
+}: {
+  vendor: AgentKind
+  percent: number
+  state: AgentReserve['state']
+}): React.JSX.Element {
+  return (
+    <>
+      <svg viewBox="0 0 16 16" className={`usage-dial ${usageTone(percent)}`}>
+        <circle cx="8" cy="8" r="6.5" />
+        <circle cx="8" cy="8" r="6.5" pathLength={100} strokeDasharray={`${percent} 100`} />
+      </svg>
+      <AgentMark agent={vendor} state={state} />
+      <span className="num">{t('header.percent', { percent })}</span>
+    </>
+  )
+}
+
 // Low and blocked differ by shape (half-filled ring vs solid pause badge, grey logo), not only colour.
 function AgentMark({
   agent,
   state
 }: {
   agent: AgentKind
-  state: 'low' | 'blocked'
+  state: AgentReserve['state']
 }): React.JSX.Element {
   return (
     <span className={`limits-mark ${state}`}>
       <AgentLogo agent={agent} title={null} decorative />
-      <span className="limits-badge">
-        {state === 'blocked' && (
-          <svg width="7" height="7" viewBox="0 0 8 8" fill="currentColor">
-            <rect x="1.6" y="1.4" width="1.6" height="5.2" rx="0.4" />
-            <rect x="4.8" y="1.4" width="1.6" height="5.2" rx="0.4" />
-          </svg>
-        )}
-      </span>
+      {state !== 'room' && (
+        <span className="limits-badge">
+          {state === 'blocked' && (
+            <svg width="7" height="7" viewBox="0 0 8 8" fill="currentColor">
+              <rect x="1.6" y="1.4" width="1.6" height="5.2" rx="0.4" />
+              <rect x="4.8" y="1.4" width="1.6" height="5.2" rx="0.4" />
+            </svg>
+          )}
+        </span>
+      )}
     </span>
   )
 }
@@ -186,7 +221,7 @@ function AccountList({
 }): React.JSX.Element {
   return (
     <>
-      <div className="flex items-center justify-between gap-2 px-2 pt-1 pb-2">
+      <div className="flex items-center justify-between gap-2 px-2 py-1">
         <h2 className="min-w-0 truncate text-[13px] font-semibold">
           {t('limits.popoverTitle', { space: space.name })}
         </h2>

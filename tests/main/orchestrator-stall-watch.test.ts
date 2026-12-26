@@ -16,7 +16,7 @@ import { byId } from '../../src/shared/by-id'
 import { t } from '../../src/renderer/src/strings/t'
 import { fixtureGitEnv, runGit } from '../fixtures/git'
 import { TASK_PLAN } from '../fixtures/orchestrator'
-import { PROCESS_STATE_TIMEOUT_MS } from '../fixtures/timeouts'
+import { PROCESS_STATE_TIMEOUT_MS } from '../fixtures/timeouts.mts'
 import { sessionOf, taskOf } from '../fixtures/session'
 
 const START = new Date('2026-11-18T01:00:00.000Z')
@@ -71,6 +71,7 @@ beforeEach(async () => {
     name: 'Repo',
     slug: 'repo',
     repoPath: root,
+    secrets: [],
     overrides: {}
   })
   state.tasks.push(
@@ -108,6 +109,7 @@ function deps(): WorkDeps {
     runTests: async () => ({ passed: true, code: 0, output: '' }),
     runFullRun: async () => ({ kind: 'passed' as const }),
     report: (message) => reported.push(message),
+    log: () => {},
     dropLimitWait: () => {},
     skillFlows: async () => [],
     checks: {
@@ -397,7 +399,7 @@ it('does nothing once disposed while its round waited for the turn', async () =>
     state: () => state,
     autoCeiling: () => 3,
     busy: () => new Set(),
-    inTurn: async (work) => {
+    inTurn: async (_job, _projectId, work) => {
       await turn
       return work()
     },

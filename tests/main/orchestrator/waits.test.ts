@@ -17,7 +17,7 @@ import { t } from '../../../src/renderer/src/strings/t'
 import { dayOf } from '../../../src/shared/day'
 import { runGit } from '../../fixtures/git'
 import { sessionOf } from '../../fixtures/session'
-import { PROCESS_STATE_TIMEOUT_MS } from '../../fixtures/timeouts'
+import { PROCESS_STATE_TIMEOUT_MS } from '../../fixtures/timeouts.mts'
 import {
   answerQuestion,
   archiveSession,
@@ -524,7 +524,9 @@ describe('the author commands', () => {
     await expect(work.resume('p', task().id)).rejects.toThrow(
       t('orchestrator.agent.refused.resume', {
         title: 'Add hello',
-        state: t('orchestrator.agent.state.readyUntested')
+        state: t('orchestrator.agent.state.ready', {
+          reason: t('orchestrator.agent.authorWaits.untested')
+        })
       })
     )
     expect(stateOf()).toBe('ready/idle')
